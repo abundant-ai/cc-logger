@@ -152,7 +152,7 @@ This gives you messages, tool calls, and results in JSON format.
 
 **If JSON output doesn't work:** Fall back to parsing `~/.claude/debug/` logs
 
-### Phase 3: Data Collection 
+### Phase 3: Data Collection
 
 **Goal: Collect 20-50 real sessions**
 
