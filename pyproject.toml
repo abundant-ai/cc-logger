@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cc-logger"
+version = "0.1.0"
+description = "CLI wrapper to ingest Claude Code sessions into ~/.cc_sessions"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {file = "LICENSE"}
+authors = [{name = "Sanjay"}]
+
+[project.scripts]
+cc-logger = "cc_logger.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.cc-logger.storage]
+# Where cc-logger writes extracted sessions.
+# Set to "~/.cc_sessions" if you want global storage.
+sessions_dir = "~/.cc_sessions"
+
+[tool.cc-logger.claude]
+# Claude Code stores sessions under: ~/.claude/projects/<encoded-project>/<session-id>.jsonl
+projects_dir = "~/.claude/projects"
