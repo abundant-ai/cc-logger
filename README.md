@@ -185,7 +185,15 @@ Analyze the collected sessions:
 
 ## Usage (current `cc-logger` CLI)
 
-This section describes how the tool works **as implemented in this repo**.
+This section describes how the tool works.
+
+### Installation (from repo root)
+
+From the repo root:
+
+```bash
+python3 -m pip install -e .
+```
 
 ### Local paths
 
