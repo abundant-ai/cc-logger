@@ -180,3 +180,74 @@ Analyze the collected sessions:
 - **Conversion feasibility:** Can we extract goals and verification?
 
 **Deliverable:** Short report with statistics, example sessions, and recommendations for building the task generation pipeline.
+
+---
+
+## Usage (current `cc-logger` CLI)
+
+This section describes how the tool works **as implemented in this repo**.
+
+### Local paths
+
+- **Raw Claude Code logs (input)**:
+  - Default: `~/.claude/projects`
+  - Override: set `CC_LOGGER_CLAUDE_PROJECTS_DIR`
+- **Transformed logs output (written alongside raw logs)**:
+  - Default: `~/.claude/projects/<project>/<session-id>/transformed-logs/`
+  - Override root: set `CC_LOGGER_CLAUDE_PROJECTS_DIR`
+
+
+### Commands
+
+Run a task with logging (generates a uuid session id automatically):
+
+```bash
+cc-logger run "your task"
+```
+
+List sessions:
+
+```bash
+cc-logger list
+cc-logger list --bucket <s3-bucket>
+```
+
+Show all files related to a session id (local or S3):
+
+```bash
+cc-logger show <session-id>
+cc-logger show <session-id> --bucket <s3-bucket>
+```
+
+Sync sessions to S3 (also auto-generates missing transformed logs):
+
+```bash
+cc-logger sync --all --bucket <s3-bucket>
+cc-logger sync --all --bucket <s3-bucket> --dry-run
+```
+
+Notes:
+- Sync is incremental: it lists existing keys per session in S3 and **uploads only missing objects**, skipping sessions that are already fully synced.
+- `--dry-run` prints the `s3://...` object keys that would be uploaded, without making AWS calls or uploading anything.
+
+Replay a transformed session from S3 (serves a local UI):
+
+```bash
+cc-logger replay --bucket <s3-bucket> <session-id>
+cc-logger replay --bucket <s3-bucket> <session-id> --port <port>
+```
+
+### S3 layout
+
+Uploads go under the `claude-code/` prefix:
+
+```
+s3://<bucket>/claude-code/<session-id>/<session-id>.jsonl
+s3://<bucket>/claude-code/<session-id>/subagents/<agent-log>.jsonl
+s3://<bucket>/claude-code/<session-id>/transformed-logs/session.jsonl
+s3://<bucket>/claude-code/<session-id>/transformed-logs/metadata.json
+s3://<bucket>/claude-code/<session-id>/transformed-logs/environment.json
+s3://<bucket>/claude-code/<session-id>/transformed-logs/git_state.json
+s3://<bucket>/claude-code/<session-id>/transformed-logs/subagents/<agentId>_session.jsonl
+```
+
