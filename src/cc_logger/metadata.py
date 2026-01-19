@@ -43,9 +43,6 @@ _LOCAL_COMMAND_MARKER_RE = re.compile(
     r"<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat)>"
 )
 
-_INTERRUPT_MARKER_RE = re.compile(r"\[Request interrupted by user for tool use\]", re.IGNORECASE)
-
-
 def derive_metadata_from_events(
     session_id: str, source_path: Path, events: list[dict[str, Any]]
 ) -> SessionMetadata:
@@ -101,23 +98,7 @@ def derive_metadata_from_events(
                     if _LOCAL_COMMAND_MARKER_RE.search(content) is None:
                         md.user_turns += 1
                 elif isinstance(content, list):
-                    # Content lists are usually tool_result wrappers; don't count those.
-                    if any(isinstance(x, dict) and x.get("type") == "tool_result" for x in content):
-                        continue
-
-                    # Claude/UIs sometimes emit a synthetic user event like:
-                    # [{"type":"text","text":"[Request interrupted by user for tool use]"}]
-                    # This should never count as a user turn.
-                    if all(
-                        isinstance(x, dict)
-                        and x.get("type") == "text"
-                        and isinstance(x.get("text"), str)
-                        and _INTERRUPT_MARKER_RE.search(x.get("text") or "")
-                        for x in content
-                    ):
-                        continue
-
-                    md.user_turns += 1
+                    continue
 
     md.tool_calls_by_name = dict(tool_counts)
     md.tool_calls_total = sum(tool_counts.values())

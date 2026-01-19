@@ -52,6 +52,10 @@ def normalize_claude_events_to_session_jsonl(events: list[dict[str, Any]]) -> li
         ts = e.get("timestamp") if isinstance(e.get("timestamp"), str) else None
         cwd = e.get("cwd") if isinstance(e.get("cwd"), str) else None
 
+        raw_uuid = e.get("uuid") if isinstance(e.get("uuid"), str) else None
+        raw_parent_uuid = e.get("parentUuid") if isinstance(e.get("parentUuid"), str) else None
+        raw_meta: dict[str, Any] = {"raw_type": et, "raw_uuid": raw_uuid, "raw_parent_uuid": raw_parent_uuid}
+
         if et == "user":
             # Skip Claude Code's injected wrapper events entirely.
             if e.get("isMeta") is True:
@@ -66,11 +70,24 @@ def normalize_claude_events_to_session_jsonl(events: list[dict[str, Any]]) -> li
                 # Ignore local-command markup (/exit, caveat, stdout/stderr wrappers).
                 if _LOCAL_COMMAND_MARKER_RE.search(content):
                     continue
-                out.append({"ts": ts, "cwd": cwd, "type": "user_prompt", "text": content})
+                out.append({**raw_meta, "ts": ts, "cwd": cwd, "type": "user_prompt", "text": content})
                 continue
 
             # Tool results are encoded as user messages with content blocks.
             if isinstance(content, list):
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") != "text" or not isinstance(block.get("text"), str):
+                        continue
+                    txt = block["text"]
+                    # Preserve Claude Code interruption markers.
+                    if "[Request interrupted by user for tool use]" in txt:
+                        out.append({**raw_meta, "ts": ts, "cwd": cwd, "type": "user_interrupt", "text": txt})
+                        continue
+                    if txt.strip():
+                        out.append({**raw_meta, "ts": ts, "cwd": cwd, "type": "user_prompt", "text": txt})
+
                 for block in content:
                     if not isinstance(block, dict) or block.get("type") != "tool_result":
                         continue
@@ -87,6 +104,7 @@ def normalize_claude_events_to_session_jsonl(events: list[dict[str, Any]]) -> li
                     raw_tool_use_result = e.get("toolUseResult")
 
                     record: dict[str, Any] = {
+                        **raw_meta,
                         "ts": ts,
                         "cwd": tool_cwd,
                         "type": "tool_result",
@@ -102,10 +120,29 @@ def normalize_claude_events_to_session_jsonl(events: list[dict[str, Any]]) -> li
                     out.append(record)
             continue
 
+        if et == "system":
+            subtype = e.get("subtype") if isinstance(e.get("subtype"), str) else None
+            duration_ms = e.get("durationMs") if isinstance(e.get("durationMs"), int) else None
+            extra: dict[str, Any] = {}
+            if subtype:
+                extra["subtype"] = subtype
+            if duration_ms is not None:
+                extra["durationMs"] = duration_ms
+            out.append({**raw_meta, "ts": ts, "cwd": cwd, "type": "system_message", **extra})
+            continue
+
         if et == "assistant":
             msg = e.get("message")
             if not isinstance(msg, dict) or msg.get("role") != "assistant":
                 continue
+
+            model = msg.get("model") if isinstance(msg.get("model"), str) else None
+            stop_reason = msg.get("stop_reason") if isinstance(msg.get("stop_reason"), str) else None
+            llm_meta: dict[str, Any] = {}
+            if model:
+                llm_meta["model"] = model
+            if stop_reason:
+                llm_meta["stop_reason"] = stop_reason
 
             content = msg.get("content")
             if isinstance(content, list):
@@ -114,10 +151,19 @@ def normalize_claude_events_to_session_jsonl(events: list[dict[str, Any]]) -> li
                         continue
                     bt = block.get("type")
                     if bt == "text" and isinstance(block.get("text"), str):
-                        out.append({"ts": ts, "cwd": cwd, "type": "assistant_text", "text": block["text"]})
+                        out.append(
+                            {**raw_meta, **llm_meta, "ts": ts, "cwd": cwd, "type": "assistant_text", "text": block["text"]}
+                        )
                     elif bt == "thinking" and isinstance(block.get("thinking"), str):
                         out.append(
-                            {"ts": ts, "cwd": cwd, "type": "assistant_thinking", "text": block["thinking"]}
+                            {
+                                **raw_meta,
+                                **llm_meta,
+                                "ts": ts,
+                                "cwd": cwd,
+                                "type": "assistant_thinking",
+                                "text": block["thinking"],
+                            }
                         )
                     elif bt == "tool_use":
                         tool_use_id = block.get("id") if isinstance(block.get("id"), str) else None
@@ -127,6 +173,8 @@ def normalize_claude_events_to_session_jsonl(events: list[dict[str, Any]]) -> li
                             tool_use_by_id[tool_use_id] = {"name": name, "input": tool_input or {}, "cwd": cwd}
                         out.append(
                             {
+                                **raw_meta,
+                                **llm_meta,
                                 "ts": ts,
                                 "cwd": cwd,
                                 "type": "tool_call",

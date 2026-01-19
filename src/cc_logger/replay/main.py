@@ -305,8 +305,10 @@ def main(argv: list[str]) -> int:
       const summarize = (e) => {
         const type = e.type ?? "unknown";
         if (type === "user_prompt") return "User prompt";
+        if (type === "user_interrupt") return "User interrupt";
         if (type === "assistant_text") return "Assistant message";
         if (type === "assistant_thinking") return "Assistant thinking";
+        if (type === "system_message") return "System message";
         // Tool events: avoid repeating tool name (it's already in `type`).
         if (type === "tool_call") return (e.tool_name ?? "tool_call");
         if (type === "tool_result") return (e.tool_name ?? "tool_result");
@@ -321,6 +323,7 @@ def main(argv: list[str]) -> int:
         const t = e.type ?? "";
         if (t.startsWith("user")) return "user";
         if (t.startsWith("assistant")) return "assistant";
+        if (t.startsWith("system")) return "other";
         if (t.startsWith("tool")) return "tool";
         return "other";
       };
@@ -330,10 +333,15 @@ def main(argv: list[str]) -> int:
         const ts = e.ts ?? "";
         const src = e._source ?? "main";
 
+        const model = e.model ? `<span class="source">model:${escapeHtml(e.model)}</span>` : "";
+        const stop = e.stop_reason ? `<span class="source">stop:${escapeHtml(e.stop_reason)}</span>` : "";
+
         const head = `
           <div class="event-header">
             <span class="etype">${escapeHtml(t)}</span>
             <span class="source">${escapeHtml(src)}</span>
+            ${model}
+            ${stop}
             <span class="summary">${escapeHtml(summarize(e))}</span>
             <span class="ts">${escapeHtml(ts)}</span>
           </div>`;
