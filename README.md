@@ -187,6 +187,20 @@ Analyze the collected sessions:
 
 This section describes how the tool works.
 
+This repo installs a **`claude` shim** that wraps the real Claude Code CLI so logging happens automatically whenever you run `claude`.
+
+Setup:
+
+1) Point the shim at your real Claude Code binary (required):
+
+```bash
+export CC_LOGGER_REAL_CLAUDE="/path_to_claude_binary"
+```
+
+Note: you can find `/path_to_claude_binary` by typing `which claude` (before installing the shim).
+
+2) Install the shim from this repo:
+
 ### Installation (from repo root)
 
 From the repo root:
@@ -194,6 +208,23 @@ From the repo root:
 ```bash
 python3 -m pip install -e .
 ```
+
+OR
+
+```bash
+brew install pipx
+pipx ensurepath
+pipx install -e .
+```
+
+3) Verify the shim is active:
+
+```bash
+which claude
+which -a claude
+```
+
+`which claude` should point to the shim (for example `~/.local/bin/claude` when using pipx).
 
 ### Local paths
 
@@ -207,10 +238,10 @@ python3 -m pip install -e .
 
 ### Commands
 
-Run a task with logging (generates a uuid session id automatically):
+Run claude (as normal):
 
 ```bash
-cc-logger run "your task"
+claude "your task"
 ```
 
 List sessions:
