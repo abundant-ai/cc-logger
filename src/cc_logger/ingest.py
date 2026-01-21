@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 from typing import Any, Iterable, Optional
 from cc_logger.environment import EnvironmentSnapshot, build_environment_state, write_environment
 from cc_logger.git_state import GitSnapshot, build_git_state, write_git_state
@@ -51,6 +52,7 @@ def ingest_session(
     env_start: Optional[EnvironmentSnapshot] = None,
     env_end: Optional[EnvironmentSnapshot] = None,
     run_cwd: Optional[Path] = None,
+    workspace_snapshot_path: Optional[Path] = None,
 ) -> None:
     """
     Transform a raw Claude session jsonl into cc-logger transformed outputs under:
@@ -71,6 +73,12 @@ def ingest_session(
 
     # Transform subagent logs (session.jsonl only; no per-agent metadata).
     _write_transformed_subagent_sessions(project_dir=project_dir, session_id=session_id)
+
+    if workspace_snapshot_path is not None and workspace_snapshot_path.exists():
+        try:
+            shutil.move(str(workspace_snapshot_path), str(out_dir / "workspace.tar.gz"))
+        except Exception:
+            pass
 
     if git_start is not None and git_end is not None and run_cwd is not None:
         payload = build_git_state(snapshot_start=git_start, snapshot_end=git_end, run_cwd=run_cwd)

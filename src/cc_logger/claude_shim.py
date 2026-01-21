@@ -10,6 +10,7 @@ from cc_logger.config import load_config
 from cc_logger.environment import capture_environment_snapshot
 from cc_logger.git_state import capture_git_snapshot
 from cc_logger.ingest import ingest_session
+from cc_logger.workspace_snapshot import create_temp_workspace_snapshot_tar_gz
 
 
 def _index_local_main_session_jsonls(claude_projects_dir: Path) -> dict[str, Path]:
@@ -112,6 +113,11 @@ def main() -> int:
 
     env_start = capture_environment_snapshot(cwd=run_cwd, include_tree=True)
     git_start = capture_git_snapshot(cwd=run_cwd)
+    snapshot_tmp: Path | None = None
+    try:
+        snapshot_tmp = create_temp_workspace_snapshot_tar_gz(src_dir=run_cwd)
+    except Exception as e:
+        print(f"WARNING: workspace snapshot failed: {e}", file=sys.stderr)
 
     proc = subprocess.run([real, *forwarded], check=False)
     git_end = capture_git_snapshot(cwd=run_cwd)
@@ -130,6 +136,7 @@ def main() -> int:
                 env_start=env_start,
                 env_end=env_end,
                 run_cwd=run_cwd,
+                workspace_snapshot_path=snapshot_tmp,
             )
         else:
             print(
@@ -140,6 +147,12 @@ def main() -> int:
             )
     except Exception as e:
         print(f"WARNING: ingest failed: {e}", file=sys.stderr)
+    finally:
+        if snapshot_tmp and snapshot_tmp.exists():
+            try:
+                snapshot_tmp.unlink()
+            except Exception:
+                pass
 
     return int(proc.returncode)
 
