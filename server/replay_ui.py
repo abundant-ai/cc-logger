@@ -1,133 +1,22 @@
 from __future__ import annotations
 
-import argparse
-import json
-import socketserver
-import sys
-from http.server import BaseHTTPRequestHandler
-from typing import Any, Optional
 
-import boto3
-from botocore.exceptions import ClientError
+def render_replay_html() -> str:
+    """
+    Admin replay UI.
 
-from cc_logger.auth.main import _load_config as _load_auth_config
-
-
-def _read_s3_text(*, s3: Any, bucket: str, key: str) -> str:
-    obj = s3.get_object(Bucket=bucket, Key=key)
-    body = obj.get("Body")
-    data = body.read() if body is not None else b""
-    return data.decode("utf-8", errors="replace")
-
-
-def _list_s3_keys(*, s3: Any, bucket: str, prefix: str) -> list[str]:
-    keys: list[str] = []
-    token: Optional[str] = None
-    while True:
-        kwargs: dict[str, Any] = {"Bucket": bucket, "Prefix": prefix}
-        if token:
-            kwargs["ContinuationToken"] = token
-        resp = s3.list_objects_v2(**kwargs)
-        for obj in resp.get("Contents", []) or []:
-            k = obj.get("Key")
-            if isinstance(k, str) and k:
-                keys.append(k)
-        if resp.get("IsTruncated") is True:
-            token = resp.get("NextContinuationToken")
-            continue
-        break
-    return sorted(set(keys))
-
-
-def _parse_jsonl(text: str) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for ln in text.splitlines():
-        ln = ln.strip()
-        if not ln:
-            continue
-        try:
-            out.append(json.loads(ln))
-        except Exception:
-            out.append({"type": "parse_error", "raw": ln})
-    return out
-
-
-def main(argv: list[str]) -> int:
-    p = argparse.ArgumentParser(prog="cc-logger replay", add_help=True)
-    p.add_argument("--bucket", required=True)
-    p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--port", type=int, default=8765)
-    p.add_argument("session_id")
-    args = p.parse_args(argv)
-
-    bucket = str(args.bucket).strip()
-    session_id = str(args.session_id).strip()
-    if not bucket or not session_id:
-        return 2
-
-    cfg = _load_auth_config()
-    v = cfg.get("user_id")
-    user_id = v.strip() if isinstance(v, str) and v.strip() else None
-    if not user_id:
-        print("ERROR: missing user_id. Re-run: cc-logger auth", file=sys.stderr)
-        return 2
-
-    # Find the session under: <user_id>/claude-projects/<project>/<session-id>/transformed-logs/session.jsonl
-    prefix = f"{user_id}/claude-projects/"
-
-    session = boto3.session.Session()
-    s3 = session.client("s3", region_name=session.region_name)
-
-    matches = [k for k in _list_s3_keys(s3=s3, bucket=bucket, prefix=prefix) if f"/{session_id}/transformed-logs/session.jsonl" in k]
-    if len(matches) != 1:
-        if not matches:
-            print(
-                "ERROR: transformed logs not found in S3.\n"
-                f"- bucket: {bucket}\n"
-                f"- searched under: s3://{bucket}/{prefix}\n"
-                f"- session_id: {session_id}\n",
-                file=sys.stderr,
-            )
-        else:
-            print(
-                "ERROR: session_id is ambiguous in S3.\n"
-                f"- bucket: {bucket}\n"
-                f"- session_id: {session_id}\n"
-                f"- matches: {len(matches)}\n",
-                file=sys.stderr,
-            )
-        return 2
-
-    main_key = matches[0]
-    sub_prefix = main_key.rsplit("/transformed-logs/session.jsonl", 1)[0] + "/transformed-logs/subagents/"
-
-    main_events = _parse_jsonl(_read_s3_text(s3=s3, bucket=bucket, key=main_key))
-
-    sub_keys = [k for k in _list_s3_keys(s3=s3, bucket=bucket, prefix=sub_prefix) if k.endswith("_session.jsonl")]
-    subagents: dict[str, list[dict[str, Any]]] = {}
-    for k in sub_keys:
-        name = k.rsplit("/", 1)[-1]  # <agentId>_session.jsonl
-        agent_id = name[: -len("_session.jsonl")] if name.endswith("_session.jsonl") else name
-        subagents[agent_id] = _parse_jsonl(_read_s3_text(s3=s3, bucket=bucket, key=k))
-
-    payload = {
-        "bucket": bucket,
-        "session_id": session_id,
-        "main_key": main_key,
-        "subagent_keys": sub_keys,
-        "events": main_events,
-        "subagents": subagents,
-    }
-
-    html = """<!doctype html>
+    This is adapted from the old local replay UI, but:
+    - fetches payload from `/admin/api/replay/payload` (same-origin, Basic-auth protected)
+    - preserves query params (user_id/project/session_id) while switching views via `view=...`
+    """
+    return """<!doctype html>
 <html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>cc-logger replay</title>
+    <title>cc-logger replay (admin)</title>
     <style>
       :root {
-        /* Claude-ish dark gray theme (minimal) */
         --bg: #111315;
         --panel: #181a1d;
         --border: #2a2e35;
@@ -187,6 +76,8 @@ def main(argv: list[str]) -> int:
         border-radius: 999px;
         background: rgba(255,255,255,0.03);
       }
+      .dot { width: 8px; height: 8px; border-radius: 999px; background: #7aa2f7; }
+      .dot.sub { background: #9ece6a; }
 
       .main { display: grid; grid-template-rows: auto 1fr; overflow: hidden; }
       .topbar {
@@ -277,6 +168,7 @@ def main(argv: list[str]) -> int:
       <aside class="side">
         <div class="brand">
           <h1>cc-logger replay</h1>
+          <div class="meta">admin</div>
         </div>
 
         <div class="nav-title">Views</div>
@@ -327,7 +219,6 @@ def main(argv: list[str]) -> int:
         if (type === "assistant_text") return "Assistant message";
         if (type === "assistant_thinking") return "Assistant thinking";
         if (type === "system_message") return "System message";
-        // Tool events: avoid repeating tool name (it's already in `type`).
         if (type === "tool_call") return (e.tool_name ?? "tool_call");
         if (type === "tool_result") return (e.tool_name ?? "tool_result");
         if (type === "summary") return "Summary";
@@ -335,15 +226,6 @@ def main(argv: list[str]) -> int:
         if (type === "local_command") return "Local command event";
         if (type === "meta_user") return "Meta user event";
         return type;
-      };
-
-      const category = (e) => {
-        const t = e.type ?? "";
-        if (t.startsWith("user")) return "user";
-        if (t.startsWith("assistant")) return "assistant";
-        if (t.startsWith("system")) return "other";
-        if (t.startsWith("tool")) return "tool";
-        return "other";
       };
 
       const eventCard = (e) => {
@@ -381,9 +263,7 @@ def main(argv: list[str]) -> int:
       };
 
       let payload = null;
-      let state = {
-        view: "all", // all | main | agent:<id>
-      };
+      let state = { view: "all" }; // all | main | agent:<id>
 
       const normalize = () => {
         const main = (payload.events || []).map((e, i) => ({...e, _source: "main", _i: i, _t: parseTs(e.ts)}));
@@ -392,16 +272,26 @@ def main(argv: list[str]) -> int:
           return (events || []).map((e, i) => ({...e, _source: `agent:${agentId}`, _i: i, _t: parseTs(e.ts)}));
         });
         const all = main.concat(sub);
-        // Stable-ish ordering: timestamp first if present, otherwise group after.
         all.sort((a,b) => {
           if (a._t !== null && b._t !== null) return a._t - b._t;
           if (a._t !== null) return -1;
           if (b._t !== null) return 1;
-          // fallback consistent ordering
           if (a._source !== b._source) return a._source.localeCompare(b._source);
           return (a._i ?? 0) - (b._i ?? 0);
         });
         return { main, all, agents };
+      };
+
+      const setViewFromQuery = () => {
+        const params = new URLSearchParams(location.search);
+        const v = params.get("view") || "all";
+        if (v === "main" || v === "all" || v.startsWith("agent:")) state.view = v;
+      };
+
+      const hrefWithView = (view) => {
+        const params = new URLSearchParams(location.search);
+        params.set("view", view);
+        return location.pathname + "?" + params.toString();
       };
 
       const setActiveNav = () => {
@@ -419,34 +309,30 @@ def main(argv: list[str]) -> int:
         navViews.innerHTML = "";
         navAgents.innerHTML = "";
 
-        const mk = (id, href, label, dotClass, count) => {
+        const mk = (id, view, label, dotClass, count) => {
+          const href = hrefWithView(view);
           const a = document.createElement("a");
           a.id = id;
           a.href = href;
           a.innerHTML = `<span class="dot ${dotClass}"></span><span>${escapeHtml(label)}</span><span class="badge">${count}</span>`;
           a.addEventListener("click", (ev) => {
             ev.preventDefault();
-            state.view = href.includes("view=main") ? "main"
-              : href.includes("view=all") ? "all"
-              : href.includes("view=agent:") ? href.split("view=")[1]
-              : "all";
+            state.view = view;
             history.replaceState(null, "", href);
             render(norm);
           });
           return a;
         };
 
-        navViews.appendChild(mk("nav-all", "?view=all", "All (merged)", "main", norm.all.length));
-        navViews.appendChild(mk("nav-main", "?view=main", "Main session", "main", norm.main.length));
+        navViews.appendChild(mk("nav-all", "all", "All (merged timeline)", "main", norm.all.length));
+        navViews.appendChild(mk("nav-main", "main", "Main session", "main", norm.main.length));
 
         const agentIds = Object.keys(norm.agents || {}).sort();
         for (const agentId of agentIds) {
           const count = (norm.agents[agentId] || []).length;
-          navAgents.appendChild(mk(`nav-agent-${agentId}`, `?view=agent:${agentId}`, agentId, "sub", count));
+          navAgents.appendChild(mk(`nav-agent-${agentId}`, `agent:${agentId}`, agentId, "sub", count));
         }
       };
-
-      const passes = (_e) => true;
 
       let currentNorm = null;
       const render = (norm) => {
@@ -459,12 +345,9 @@ def main(argv: list[str]) -> int:
           : norm.all;
 
         const out = [];
-        for (const e of list) {
-          if (passes(e)) out.push(eventCard(e));
-        }
+        for (const e of list) out.push(eventCard(e));
         $("timeline").innerHTML = out.join("");
 
-        // attach copy handlers
         document.querySelectorAll("button[data-copy]").forEach(btn => {
           btn.addEventListener("click", async () => {
             try {
@@ -485,18 +368,12 @@ def main(argv: list[str]) -> int:
         $("title").textContent = label;
       };
 
-      const setViewFromQuery = () => {
-        const params = new URLSearchParams(location.search);
-        const v = params.get("view") || "all";
-        if (v === "main" || v === "all" || v.startsWith("agent:")) state.view = v;
-      };
-
       const hookUi = () => {
         $("btnExpand").addEventListener("click", () => document.querySelectorAll("details").forEach(d => d.open = true));
         $("btnCollapse").addEventListener("click", () => document.querySelectorAll("details").forEach(d => d.open = false));
       };
 
-      fetch("/api/session").then(r => r.json()).then(j => {
+      fetch("/admin/api/replay/payload" + location.search).then(r => r.json()).then(j => {
         payload = j;
         $("pillBucket").textContent = `bucket: ${payload.bucket}`;
         $("pillSession").textContent = `session: ${payload.session_id}`;
@@ -509,39 +386,4 @@ def main(argv: list[str]) -> int:
     </script>
   </body>
 </html>"""
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
-            if self.path == "/" or self.path.startswith("/?"):
-                b = html.encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "text/html; charset=utf-8")
-                self.send_header("Content-Length", str(len(b)))
-                self.end_headers()
-                self.wfile.write(b)
-                return
-
-            if self.path == "/api/session":
-                b = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json; charset=utf-8")
-                self.send_header("Content-Length", str(len(b)))
-                self.end_headers()
-                self.wfile.write(b)
-                return
-
-            self.send_response(404)
-            self.end_headers()
-
-        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
-            # quiet
-            return
-
-    host = str(args.host)
-    port = int(args.port)
-    with socketserver.TCPServer((host, port), Handler) as httpd:
-        print(f"Serving replay UI: http://{host}:{port}", file=sys.stderr)
-        httpd.serve_forever()
-
-    return 0
 

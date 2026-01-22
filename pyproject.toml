@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "cc-logger"
 version = "0.1.0"
-description = "CLI to transform, list, sync, and replay Claude Code sessions"
+description = "Claude Code uploader: authenticate once, then auto-sync ~/.claude/projects to a backend"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -14,7 +14,6 @@ dependencies = [
   "uvicorn>=0.23",
   "PyJWT>=2.8",
   "python-multipart>=0.0.7",
-  "keyring>=24.0",
   "redis>=5.0",
 ]
 license = {file = "LICENSE"}

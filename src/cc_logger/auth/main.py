@@ -11,11 +11,6 @@ import webbrowser
 from pathlib import Path
 from typing import Any, Optional
 
-try:
-    import keyring  # type: ignore
-except Exception:  # pragma: no cover
-    keyring = None
-
 
 def _config_path() -> Path:
     return Path.home() / ".config" / "cclogger" / "config.yaml"
@@ -80,26 +75,12 @@ def _http_json(method: str, url: str, payload: Optional[dict[str, Any]] = None, 
 
 
 def _store_refresh_token(*, refresh_token: str) -> None:
-    if keyring is not None:
-        try:
-            keyring.set_password("cc-logger", "refresh_token", refresh_token)
-            return
-        except Exception:
-            pass
-    # Fallback: store in config.yaml (0600 perms)
     cfg = _load_config()
     cfg["refresh_token"] = refresh_token
     _save_config(cfg)
 
 
 def _load_refresh_token() -> Optional[str]:
-    if keyring is not None:
-        try:
-            v = keyring.get_password("cc-logger", "refresh_token")
-            if isinstance(v, str) and v.strip():
-                return v.strip()
-        except Exception:
-            pass
     cfg = _load_config()
     v = cfg.get("refresh_token")
     return v.strip() if isinstance(v, str) and v.strip() else None
@@ -139,7 +120,6 @@ def _auth_login(argv: list[str]) -> int:
                 _save_config(cfg)
                 _store_refresh_token(refresh_token=refresh_token)
                 print("Logged in.")
-                print(f"- saved: {_config_path()}")
                 return 0
         except RuntimeError as e:
             # pending is encoded as HTTP 428 from server
