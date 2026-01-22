@@ -10,6 +10,7 @@ from cc_logger.config import load_config
 from cc_logger.environment import capture_environment_snapshot
 from cc_logger.git_state import capture_git_snapshot
 from cc_logger.ingest import ingest_session
+from cc_logger.uploader import upload_projects_dir
 from cc_logger.workspace_snapshot import create_temp_workspace_snapshot_tar_gz
 
 
@@ -98,18 +99,15 @@ def main() -> int:
         proc = subprocess.run([real, *argv], check=False)
         return int(proc.returncode)
 
-    if any(a in {"-c", "--continue", "-r", "--resume"} for a in argv):
-        print(
-            "ERROR: `claude --continue/-c` and `claude --resume/-r` are not supported with the logging shim.\n"
-            "Use: start a new session (no -c/-r).",
-            file=sys.stderr,
-        )
-        return 2
+    is_continue_resume = any(a in {"-c", "--continue", "-r", "--resume"} for a in argv)
 
     run_cwd = Path.cwd()
     cfg = load_config(run_cwd)
 
-    forwarded, session_id = _ensure_session_id(argv)
+    forwarded = argv
+    session_id: str | None = None
+    if not is_continue_resume:
+        forwarded, session_id = _ensure_session_id(argv)
 
     env_start = capture_environment_snapshot(cwd=run_cwd, include_tree=True)
     git_start = capture_git_snapshot(cwd=run_cwd)
@@ -125,8 +123,8 @@ def main() -> int:
 
     try:
         after_index = _index_local_main_session_jsonls(cfg.claude_projects_dir)
-        claude_jsonl = after_index.get(session_id)
-        if claude_jsonl and claude_jsonl.exists():
+        claude_jsonl = after_index.get(session_id or "")
+        if session_id and claude_jsonl and claude_jsonl.exists():
             ingest_session(
                 session_id=claude_jsonl.stem,
                 project_dir=claude_jsonl.parent,
@@ -139,12 +137,18 @@ def main() -> int:
                 workspace_snapshot_path=snapshot_tmp,
             )
         else:
-            print(
-                "WARNING: could not find Claude session jsonl to ingest.\n"
-                f"- session_id: {session_id}\n"
-                f"- searched under: {cfg.claude_projects_dir}\n",
-                file=sys.stderr,
-            )
+            if session_id:
+                print(
+                    "WARNING: could not find Claude session jsonl to ingest.\n"
+                    f"- session_id: {session_id}\n"
+                    f"- searched under: {cfg.claude_projects_dir}\n",
+                    file=sys.stderr,
+                )
+        # Always sync the full projects dir so --continue/--resume stays correct.
+        try:
+            upload_projects_dir(projects_dir=cfg.claude_projects_dir)
+        except Exception as e:
+            print(f"WARNING: upload failed: {e}", file=sys.stderr)
     except Exception as e:
         print(f"WARNING: ingest failed: {e}", file=sys.stderr)
     finally:

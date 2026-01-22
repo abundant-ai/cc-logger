@@ -10,6 +10,8 @@ from typing import Any, Optional
 import boto3
 from botocore.exceptions import ClientError
 
+from cc_logger.auth.main import _load_config as _load_auth_config
+
 
 def _read_s3_text(*, s3: Any, bucket: str, key: str) -> str:
     obj = s3.get_object(Bucket=bucket, Key=key)
@@ -63,25 +65,41 @@ def main(argv: list[str]) -> int:
     if not bucket or not session_id:
         return 2
 
-    # S3 keys (transformed only)
-    main_key = f"claude-code/{session_id}/transformed-logs/session.jsonl"
-    sub_prefix = f"claude-code/{session_id}/transformed-logs/subagents/"
+    cfg = _load_auth_config()
+    v = cfg.get("user_id")
+    user_id = v.strip() if isinstance(v, str) and v.strip() else None
+    if not user_id:
+        print("ERROR: missing user_id. Re-run: cc-logger auth", file=sys.stderr)
+        return 2
+
+    # Find the session under: <user_id>/claude-projects/<project>/<session-id>/transformed-logs/session.jsonl
+    prefix = f"{user_id}/claude-projects/"
 
     session = boto3.session.Session()
     s3 = session.client("s3", region_name=session.region_name)
 
-    # Error early if the transformed main session.jsonl doesn't exist.
-    try:
-        s3.head_object(Bucket=bucket, Key=main_key)
-    except ClientError:
-        print(
-            "ERROR: transformed logs not found in S3.\n"
-            f"- bucket: {bucket}\n"
-            f"- expected: s3://{bucket}/{main_key}\n"
-            "Run `cc-logger sync --all --bucket ...` after generating transformed logs.",
-            file=sys.stderr,
-        )
+    matches = [k for k in _list_s3_keys(s3=s3, bucket=bucket, prefix=prefix) if f"/{session_id}/transformed-logs/session.jsonl" in k]
+    if len(matches) != 1:
+        if not matches:
+            print(
+                "ERROR: transformed logs not found in S3.\n"
+                f"- bucket: {bucket}\n"
+                f"- searched under: s3://{bucket}/{prefix}\n"
+                f"- session_id: {session_id}\n",
+                file=sys.stderr,
+            )
+        else:
+            print(
+                "ERROR: session_id is ambiguous in S3.\n"
+                f"- bucket: {bucket}\n"
+                f"- session_id: {session_id}\n"
+                f"- matches: {len(matches)}\n",
+                file=sys.stderr,
+            )
         return 2
+
+    main_key = matches[0]
+    sub_prefix = main_key.rsplit("/transformed-logs/session.jsonl", 1)[0] + "/transformed-logs/subagents/"
 
     main_events = _parse_jsonl(_read_s3_text(s3=s3, bucket=bucket, key=main_key))
 

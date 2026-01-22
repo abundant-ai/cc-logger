@@ -10,6 +10,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "boto3>=1.28",
+  "fastapi>=0.110",
+  "uvicorn>=0.23",
+  "PyJWT>=2.8",
+  "python-multipart>=0.0.7",
+  "keyring>=24.0",
 ]
 license = {file = "LICENSE"}
 authors = [{name = "Sanjay"}]
