@@ -56,7 +56,7 @@ def _save_config(cfg: dict[str, Any]) -> None:
 
 
 def _api_base_url(cfg: dict[str, Any]) -> str:
-    v = os.environ.get("CC_LOGGER_API_BASE_URL") or cfg.get("api_base_url") or "http://localhost:8000"
+    v = os.environ.get("CC_LOGGER_API_BASE_URL") or cfg.get("api_base_url") or "https://cc-loggerv2.vercel.app/"
     return str(v).rstrip("/")
 
 
@@ -72,6 +72,8 @@ def _http_json(method: str, url: str, payload: Optional[dict[str, Any]] = None, 
         with urllib.request.urlopen(req, timeout=30) as resp:
             data = resp.read()
             return json.loads(data.decode("utf-8", errors="replace")) if data else {}
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"URL error calling {url}: {e}") from e
     except urllib.error.HTTPError as e:
         raw = e.read().decode("utf-8", errors="replace") if hasattr(e, "read") else ""
         raise RuntimeError(f"HTTP {e.code} {e.reason}: {raw}") from e

@@ -3,10 +3,8 @@ from __future__ import annotations
 import json
 import os
 import secrets
-import sqlite3
 import string
 import time
-from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 from typing import Any, Optional
@@ -16,6 +14,8 @@ import jwt
 import re
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
+
+from server.store import load_store
 
 
 def _env(name: str, default: Optional[str] = None) -> Optional[str]:
@@ -29,8 +29,18 @@ def _now() -> int:
     return int(time.time())
 
 
-def _base_url() -> str:
-    return str(_env("BASE_URL", "http://localhost:8000")).rstrip("/")
+def _base_url_from_request(request: Request) -> str:
+    # Prefer explicit override, else derive from the request (works on Vercel).
+    v = _env("BASE_URL")
+    if v:
+        return v.rstrip("/")
+    # Vercel provides this env var; it's the most reliable base.
+    vercel_url = _env("VERCEL_URL")
+    if vercel_url:
+        return f"https://{vercel_url}".rstrip("/")
+    proto = request.headers.get("x-forwarded-proto") or request.url.scheme
+    host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+    return f"{proto}://{host}".rstrip("/")
 
 
 def _db_path() -> Path:
@@ -71,134 +81,18 @@ def _random_device_code() -> str:
     return secrets.token_urlsafe(32)
 
 
-@dataclass(frozen=True)
-class DeviceRecord:
-    device_code: str
-    user_code: str
-    expires_at: int
-    status: str  # pending | authorized | consumed
-    user_id: Optional[str]
-    api_token: Optional[str]
-    refresh_token_hash: Optional[str]
-
-
-class DeviceStore:
-    def __init__(self, db_path: Path) -> None:
-        self.db_path = db_path
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self._init()
-
-    def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
-        return conn
-
-    def _init(self) -> None:
-        with self._conn() as conn:
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS device_codes (
-                  device_code TEXT PRIMARY KEY,
-                  user_code TEXT UNIQUE NOT NULL,
-                  expires_at INTEGER NOT NULL,
-                  status TEXT NOT NULL,
-                  user_id TEXT,
-                  api_token TEXT,
-                  refresh_token_hash TEXT
-                )
-                """
-            )
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_device_codes_user_code ON device_codes(user_code)")
-            conn.execute(
-                """
-                CREATE TABLE IF NOT EXISTS refresh_tokens (
-                  refresh_token_hash TEXT PRIMARY KEY,
-                  user_id TEXT NOT NULL,
-                  created_at INTEGER NOT NULL
-                )
-                """
-            )
-            conn.execute("CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens(user_id)")
-
-    def create(self, *, device_code: str, user_code: str, expires_at: int) -> None:
-        with self._conn() as conn:
-            conn.execute(
-                "INSERT INTO device_codes(device_code, user_code, expires_at, status, user_id, api_token, refresh_token_hash) "
-                "VALUES (?, ?, ?, 'pending', NULL, NULL, NULL)",
-                (device_code, user_code, int(expires_at)),
-            )
-
-    def get_by_device_code(self, device_code: str) -> Optional[DeviceRecord]:
-        with self._conn() as conn:
-            row = conn.execute("SELECT * FROM device_codes WHERE device_code = ?", (device_code,)).fetchone()
-        if not row:
-            return None
-        return DeviceRecord(
-            device_code=str(row["device_code"]),
-            user_code=str(row["user_code"]),
-            expires_at=int(row["expires_at"]),
-            status=str(row["status"]),
-            user_id=(str(row["user_id"]) if row["user_id"] is not None else None),
-            api_token=(str(row["api_token"]) if row["api_token"] is not None else None),
-            refresh_token_hash=(str(row["refresh_token_hash"]) if row["refresh_token_hash"] is not None else None),
-        )
-
-    def get_by_user_code(self, user_code: str) -> Optional[DeviceRecord]:
-        with self._conn() as conn:
-            row = conn.execute("SELECT * FROM device_codes WHERE user_code = ?", (user_code,)).fetchone()
-        if not row:
-            return None
-        return DeviceRecord(
-            device_code=str(row["device_code"]),
-            user_code=str(row["user_code"]),
-            expires_at=int(row["expires_at"]),
-            status=str(row["status"]),
-            user_id=(str(row["user_id"]) if row["user_id"] is not None else None),
-            api_token=(str(row["api_token"]) if row["api_token"] is not None else None),
-            refresh_token_hash=(str(row["refresh_token_hash"]) if row["refresh_token_hash"] is not None else None),
-        )
-
-    def approve(self, *, user_code: str, user_id: str) -> bool:
-        with self._conn() as conn:
-            row = conn.execute(
-                "UPDATE device_codes SET status='authorized', user_id=? "
-                "WHERE user_code=? AND status='pending'",
-                (user_id, user_code),
-            )
-            return bool(row.rowcount)
-
-    def consume(self, *, device_code: str, api_token: str) -> None:
-        with self._conn() as conn:
-            conn.execute(
-                "UPDATE device_codes SET status='consumed', api_token=? WHERE device_code=?",
-                (api_token, device_code),
-            )
-
-    def set_refresh_token_hash(self, *, device_code: str, refresh_token_hash: str, user_id: str) -> None:
-        with self._conn() as conn:
-            conn.execute(
-                "UPDATE device_codes SET refresh_token_hash=? WHERE device_code=?",
-                (refresh_token_hash, device_code),
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO refresh_tokens(refresh_token_hash, user_id, created_at) VALUES (?, ?, ?)",
-                (refresh_token_hash, user_id, _now()),
-            )
-
-    def user_id_for_refresh_hash(self, refresh_token_hash: str) -> Optional[str]:
-        with self._conn() as conn:
-            row = conn.execute(
-                "SELECT user_id FROM refresh_tokens WHERE refresh_token_hash=?",
-                (refresh_token_hash,),
-            ).fetchone()
-        if not row:
-            return None
-        uid = row["user_id"]
-        return str(uid) if uid is not None else None
-
-
-store = DeviceStore(_db_path())
+store = load_store(db_path=_db_path())
 app = FastAPI()
+
+@app.get("/")
+def root() -> dict[str, str]:
+    return {"ok": "true"}
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
 
 def _hash_refresh_token(refresh_token: str) -> str:
     # Minimal: HMAC-ish using JWT secret as key material.
@@ -238,16 +132,16 @@ def _jwt_user_id(token: str) -> str:
 
 
 @app.post("/device/start")
-def device_start() -> dict[str, Any]:
+def device_start(request: Request) -> dict[str, Any]:
     device_code = _random_device_code()
     user_code = _random_user_code()
     expires_in = 600
     interval = 2
-    store.create(device_code=device_code, user_code=user_code, expires_at=_now() + expires_in)
+    store.create_device(device_code=device_code, user_code=user_code, expires_at=_now() + expires_in)
     return {
         "device_code": device_code,
         "user_code": user_code,
-        "verification_url": f"{_base_url()}/device",
+        "verification_url": f"{_base_url_from_request(request)}/device",
         "expires_in": expires_in,
         "interval": interval,
     }
@@ -310,8 +204,7 @@ async def device_poll(payload: dict[str, Any]) -> Any:
             raise HTTPException(status_code=409, detail={"status": "consumed"})
         refresh_token = secrets.token_urlsafe(48)
         rth = _hash_refresh_token(refresh_token)
-        store.set_refresh_token_hash(device_code=rec.device_code, refresh_token_hash=rth, user_id=rec.user_id)
-        store.consume(device_code=rec.device_code, api_token="")  # legacy column; unused
+        store.mark_refresh_issued(device_code=rec.device_code, user_id=rec.user_id, refresh_token_hash=rth)
         return {"refresh_token": refresh_token, "user_id": rec.user_id}
     raise HTTPException(status_code=500, detail="unknown status")
 

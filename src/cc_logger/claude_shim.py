@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import uuid
@@ -73,14 +74,48 @@ def _is_passthrough(argv: list[str]) -> bool:
 
 def _find_real_claude() -> str | None:
     """
-    Resolve real `claude` via CC_LOGGER_REAL_CLAUDE.
+    Resolve real `claude`.
+    - If CC_LOGGER_REAL_CLAUDE is set, use it.
+    - Else, use "which" behavior by skipping this shim's directory in PATH.
     """
     env = os.environ.get("CC_LOGGER_REAL_CLAUDE")
     if isinstance(env, str) and env.strip():
         p = Path(env.strip()).expanduser()
         if p.exists() and os.access(str(p), os.X_OK):
             return str(p)
-    return None
+
+    shim_dir_raw = Path(sys.argv[0]).expanduser().parent
+    try:
+        shim_dir_resolved = Path(sys.argv[0]).expanduser().resolve().parent
+    except Exception:
+        shim_dir_resolved = None
+
+    path_parts = [p for p in (os.environ.get("PATH") or "").split(os.pathsep) if p]
+    # Exclude the shim directory as it appears on PATH (often ~/.local/bin) and
+    # the resolved target directory (often the pipx venv bin/).
+    filtered: list[str] = []
+    for p in path_parts:
+        try:
+            rp = Path(p).expanduser().resolve()
+        except Exception:
+            rp = None
+        if Path(p).expanduser() == shim_dir_raw:
+            continue
+        if rp is not None and shim_dir_resolved is not None and rp == shim_dir_resolved:
+            continue
+        filtered.append(p)
+    filtered_path = os.pathsep.join(filtered)
+
+    real = shutil.which("claude", path=filtered_path)
+    if not (isinstance(real, str) and real.strip()):
+        return None
+    # Last-resort guard: never return ourselves.
+    try:
+        if Path(real).expanduser().resolve() == Path(sys.argv[0]).expanduser().resolve():
+            return None
+    except Exception:
+        pass
+    return real
 
 
 def main() -> int:
@@ -90,7 +125,8 @@ def main() -> int:
     if not real:
         print(
             "ERROR: could not find the real `claude` binary.\n"
-            "- Set CC_LOGGER_REAL_CLAUDE=/absolute/path/to/real/claude",
+            "- Set CC_LOGGER_REAL_CLAUDE=/absolute/path/to/real/claude (optional, but helps disambiguate)\n"
+            "- Or ensure exactly one non-shim `claude` exists on your PATH",
             file=sys.stderr,
         )
         return 2
