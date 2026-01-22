@@ -7,7 +7,7 @@ This tool uploads your local Claude Code logs automatically.
 ```bash
 brew install pipx
 pipx ensurepath
-pipx install .
+pipx install "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
 ```
 
 ### One-time setup
