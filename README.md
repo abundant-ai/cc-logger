@@ -7,12 +7,10 @@ This tool allows you to run claude code as you normally would, while collecting 
 ## Install
 
 ```bash
-brew install uv
-# Pin tool executables to ~/.local/bin (overrides any existing XDG_BIN_HOME)
-XDG_BIN_HOME="$HOME/.local/bin" uv tool install --force "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
+curl -fsSL https://raw.githubusercontent.com/abundant-ai/cc-logger/main/scripts/install.sh | sh
 ```
 
-Make it permanent: add this to your shell startup file (`~/.zshrc` on macOS, or `~/.bashrc` / `~/.bash_profile` for bash), then restart your terminal:
+The install script adds this to your shell startup file (`~/.zshrc` on macOS, or `~/.bashrc` / `~/.bash_profile` for bash). If you prefer to do it manually, add:
 
 ```bash
 # cc-logger
@@ -50,4 +48,3 @@ which -a claude
 ```bash
 cc-logger auth
 ```
-
