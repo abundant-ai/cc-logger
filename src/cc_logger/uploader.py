@@ -80,3 +80,12 @@ def upload_projects_dir(*, projects_dir: Path, max_files: int) -> None:
                     continue
                 rel2 = p.relative_to(root).as_posix()
                 s3.upload_file(str(p), bucket, f"{base_key}{rel2}")
+
+        ctx_dir = project_dir / session_id / "cc-logger-context"
+        if ctx_dir.exists() and ctx_dir.is_dir():
+            for name in ("git_state.json", "environment.json"):
+                p = ctx_dir / name
+                if not p.is_file():
+                    continue
+                rel3 = p.relative_to(root).as_posix()
+                s3.upload_file(str(p), bucket, f"{base_key}{rel3}")
