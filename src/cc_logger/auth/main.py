@@ -90,6 +90,14 @@ def _auth_login(argv: list[str]) -> int:
     cfg = _load_config()
     base = _api_base_url(cfg)
 
+    rt = _load_refresh_token()
+    uid = cfg.get("user_id")
+    if isinstance(rt, str) and rt.strip() and isinstance(uid, str) and uid.strip():
+        cfg["api_base_url"] = base
+        _save_config(cfg)
+        print(f"Already logged in as: {uid.strip()}")
+        return 0
+
     start = _http_json("POST", f"{base}/device/start")
     device_code = start.get("device_code")
     user_code = start.get("user_code")
