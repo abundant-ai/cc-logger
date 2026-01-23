@@ -1,28 +1,34 @@
-## cc-logger (user guide)
+# cc-logger
 
-This tool uploads your local Claude Code logs automatically.
+> This tool uploads your local Claude Code logs automatically.
 
-### Install (recommended: pipx)
+This tool allows you to run claude code as you normally would, while collecting logs. Uploads happen automatically after each run.
+
+## Install
 
 ```bash
-brew install pipx
-pipx ensurepath
-pipx install "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
+brew install uv
+uv tool install "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
+
+# Refresh your shell so it picks up the new `claude` shim (shells cache command locations):
+hash -r
+rehash
 ```
 
-### One-time setup
+## One-time setup
 
-#### 1) Authenticate once
+### 1) Authenticate once
 
 ```bash
 cc-logger auth
 ```
 
-#### 2) Verify Claude is configured correctly
+### 2) Verify Claude is configured correctly
 
-After install, `claude` on your PATH will be the shim. Confirm the shim can still find the real Claude binary:
+After install, `claude` on your PATH will be the shim. Confirm `claude` resolves to the shim, and that the shim can still find the real Claude binary:
 
 ```bash
+which claude
 which -a claude
 ```
 
@@ -32,7 +38,7 @@ You should see **two** entries:
 
 If you only see one entry, install/fix your Claude Code CLI so a real `claude` exists on your PATH.
 
-### Daily use
+## Daily use
 
 Run Claude normally:
 
@@ -42,7 +48,7 @@ claude "your task"
 
 Uploads happen automatically after each run.
 
-### Troubleshooting
+## Troubleshooting
 
 - Verify the shim is active:
 
