@@ -13,6 +13,15 @@ XDG_BIN_HOME="$HOME/.local/bin" uv tool install --force "git+ssh://git@github.co
 source <("$HOME/.local/bin/cc-logger" shell-fix)
 cc-logger auth
 ```
+
+Make it permanent: add this to your shell startup file (`~/.zshrc` on macOS, or `~/.bashrc` / `~/.bash_profile` for bash):
+
+```bash
+# cc-logger
+export PATH="$HOME/.local/bin:$PATH"
+unset -f claude 2>/dev/null || true
+unalias claude 2>/dev/null || true
+```
 ## Daily use
 
 Run Claude normally:

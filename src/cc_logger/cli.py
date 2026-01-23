@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 
 from cc_logger.auth.main import main as auth_main
-from cc_logger.shell_fix import render_persist_instructions, render_shell_fix
+from cc_logger.shell_fix import render_shell_fix
 
 
 def main() -> int:
@@ -28,12 +28,7 @@ def main() -> int:
     if cmd == "auth":
         return int(auth_main(rest))
     if cmd == "shell-fix":
-        shadow_fix = "--shadow-fix" in rest
-        persist = "--persist" in rest
-        if persist:
-            sys.stdout.write(render_persist_instructions())
-            return 0
-        sys.stdout.write(render_shell_fix(shadow_fix=shadow_fix))
+        sys.stdout.write(render_shell_fix())
         return 0
 
     print("ERROR: unknown command.\nRun: cc-logger auth\n", file=sys.stderr)
