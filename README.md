@@ -21,9 +21,11 @@ cc-logger auth
 
 ### 2) Verify Claude is configured correctly
 
-After install, `claude` on your PATH will be the shim. Confirm `claude` resolves to the shim, and that the shim can still find the real Claude binary:
+After install, run:
 
 ```bash
+unset -f claude
+unalias claude
 export PATH="$HOME/.local/bin:$PATH"
 hash -r
 rehash
