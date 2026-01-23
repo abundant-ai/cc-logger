@@ -191,14 +191,29 @@ def main() -> int:
 
     try:
         after = _index_local_main_session_stats(cfg.claude_projects_dir)
-        changed = _sessions_changed(before=before, after=after)
-        for p in changed[:10]:
-            _write_context_once(raw_session_jsonl=p, run_cwd=run_cwd)
+        # Only write git/env context for NEW sessions created during this run
+        # (never for modified/resumed sessions).
+        created: list[tuple[float, int, Path]] = []
+        for sid, rec in after.items():
+            if sid in before:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            p = rec.get("path")
+            mtime = rec.get("mtime")
+            size = rec.get("size")
+            if not isinstance(p, Path) or not isinstance(mtime, float) or not isinstance(size, int):
+                continue
+            created.append((mtime, size, p))
+        created.sort(key=lambda t: (t[0], t[1]), reverse=True)
+        if created:
+            _write_context_once(raw_session_jsonl=created[0][2], run_cwd=run_cwd)
     except Exception as e:
         print(f"WARNING: context capture failed: {e}", file=sys.stderr)
 
     try:
-        upload_projects_dir(projects_dir=cfg.claude_projects_dir)
+        wants_two = any(a in {"-c", "--continue", "-r", "--resume"} for a in argv)
+        upload_projects_dir(projects_dir=cfg.claude_projects_dir, max_files=(2 if wants_two else 1))
     except Exception as e:
         print(f"WARNING: upload failed: {e}", file=sys.stderr)
 

@@ -8,6 +8,24 @@ import boto3
 from cc_logger.auth.main import _api_base_url, _http_json, _load_config, _load_refresh_token
 
 
+def _most_recent_main_session_jsonl_files(*, root: Path, max_files: int) -> list[Path]:
+
+    recs: list[tuple[float, Path]] = []
+    if not root.exists() or not root.is_dir():
+        return []
+    for proj in sorted([p for p in root.iterdir() if p.is_dir()]):
+        for p in proj.glob("*.jsonl"):
+            if not p.is_file():
+                continue
+            try:
+                st = p.stat()
+            except Exception:
+                continue
+            recs.append((float(st.st_mtime), p))
+    recs.sort(key=lambda t: t[0], reverse=True)
+    return [p for _mtime, p in recs[:max_files]]
+
+
 def _s3_client_from_sts(sts_payload: dict[str, Any]) -> Any:
     return boto3.client(
         "s3",
@@ -30,11 +48,7 @@ def _sts_payload() -> dict[str, Any]:
     return sts
 
 
-def upload_projects_dir(*, projects_dir: Path) -> None:
-    """
-    Upload the entire ~/.claude/projects tree to S3.
-    This avoids session-id ambiguity for --continue/--resume.
-    """
+def upload_projects_dir(*, projects_dir: Path, max_files: int) -> None:
     sts = _sts_payload()
     bucket = sts.get("bucket")
     prefix = sts.get("prefix")
@@ -53,7 +67,16 @@ def upload_projects_dir(*, projects_dir: Path) -> None:
     s3 = _s3_client_from_sts(sts)
     base_key = f"{prefix}claude-projects/"
 
-    for f in sorted([p for p in root.rglob("*") if p.is_file()]):
+    for f in _most_recent_main_session_jsonl_files(root=root, max_files=max_files):
         rel = f.relative_to(root).as_posix()
         s3.upload_file(str(f), bucket, f"{base_key}{rel}")
 
+        project_dir = f.parent
+        session_id = f.stem
+        sub_dir = project_dir / session_id / "subagents"
+        if sub_dir.exists() and sub_dir.is_dir():
+            for p in sorted(sub_dir.glob("*.jsonl")):
+                if not p.is_file():
+                    continue
+                rel2 = p.relative_to(root).as_posix()
+                s3.upload_file(str(p), bucket, f"{base_key}{rel2}")
