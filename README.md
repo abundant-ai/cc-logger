@@ -8,37 +8,11 @@ This tool allows you to run claude code as you normally would, while collecting 
 
 ```bash
 brew install uv
-uv tool install "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
-```
-
-## One-time setup
-
-### 1) Authenticate once
-
-```bash
+# Pin tool executables to ~/.local/bin (overrides any existing XDG_BIN_HOME)
+XDG_BIN_HOME="$HOME/.local/bin" uv tool install --force "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
+source <("$HOME/.local/bin/cc-logger" shell-fix)
 cc-logger auth
 ```
-
-### 2) Verify Claude is configured correctly
-
-After install, run:
-
-```bash
-unset -f claude
-unalias claude
-export PATH="$HOME/.local/bin:$PATH"
-hash -r
-rehash
-which claude
-which -a claude
-```
-
-You should see **two** entries:
-- first: the shim
-- second: the real Claude Code CLI
-
-If you only see one entry, install/fix your Claude Code CLI so a real `claude` exists on your PATH.
-
 ## Daily use
 
 Run Claude normally:
