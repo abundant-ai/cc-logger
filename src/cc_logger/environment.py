@@ -128,7 +128,6 @@ def _key_files(repo_root: Path) -> dict[str, bool]:
         "package-lock.json",
         "pnpm-lock.yaml",
         "yarn.lock",
-        "requirements.txt",
         "pyproject.toml",
         "Pipfile",
         "Cargo.toml",
