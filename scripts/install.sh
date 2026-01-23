@@ -10,7 +10,28 @@ if ! command -v uv >/dev/null 2>&1; then
 fi
 
 echo "Installing cc-logger..."
-uv tool install --force "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
+REPO_SSH="git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
+REPO_HTTPS="git+https://github.com/abundant-ai/cc-logger.git@main"
+if [ -n "${GITHUB_TOKEN:-}" ]; then
+  # Provide token to git without printing it or putting it in the URL.
+  askpass="$(mktemp 2>/dev/null || mktemp -t cc-logger-askpass)"
+  cat > "$askpass" <<'EOF'
+#!/usr/bin/env sh
+printf '%s\n' "$GITHUB_TOKEN"
+EOF
+  chmod 700 "$askpass"
+  export GIT_ASKPASS="$askpass"
+  export GIT_TERMINAL_PROMPT=0
+  export GIT_USERNAME="oauth2"
+  if ! uv tool install --force "$REPO_HTTPS"; then
+    echo "Git HTTPS auth failed. Ensure GITHUB_TOKEN has repo access."
+    rm -f "$askpass"
+    exit 1
+  fi
+  rm -f "$askpass"
+else
+  uv tool install --force "$REPO_SSH" || uv tool install --force "$REPO_HTTPS"
+fi
 
 append_block() {
   file="$1"
