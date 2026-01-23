@@ -10,17 +10,21 @@ This tool allows you to run claude code as you normally would, while collecting 
 brew install uv
 # Pin tool executables to ~/.local/bin (overrides any existing XDG_BIN_HOME)
 XDG_BIN_HOME="$HOME/.local/bin" uv tool install --force "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
-source <("$HOME/.local/bin/cc-logger" shell-fix)
-cc-logger auth
 ```
 
-Make it permanent: add this to your shell startup file (`~/.zshrc` on macOS, or `~/.bashrc` / `~/.bash_profile` for bash):
+Make it permanent: add this to your shell startup file (`~/.zshrc` on macOS, or `~/.bashrc` / `~/.bash_profile` for bash), then restart your terminal:
 
 ```bash
 # cc-logger
 export PATH="$HOME/.local/bin:$PATH"
 unset -f claude 2>/dev/null || true
 unalias claude 2>/dev/null || true
+```
+
+Then authenticate once:
+
+```bash
+cc-logger auth
 ```
 ## Daily use
 
