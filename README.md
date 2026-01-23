@@ -9,10 +9,6 @@ This tool allows you to run claude code as you normally would, while collecting 
 ```bash
 brew install uv
 uv tool install "git+ssh://git@github.com/abundant-ai/cc-logger.git@main"
-
-# Refresh your shell so it picks up the new `claude` shim (shells cache command locations):
-hash -r
-rehash
 ```
 
 ## One-time setup
