@@ -195,6 +195,7 @@ def main() -> int:
     # - continue into the upload step regardless
     p = subprocess.Popen([real, *argv])
     try:
+        print("running cc-logger", file=sys.stderr, flush=True)
         rc = int(p.wait())
     except KeyboardInterrupt:
         # Forward Ctrl+C to Claude, then wait.
