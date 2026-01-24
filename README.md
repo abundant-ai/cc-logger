@@ -7,7 +7,7 @@
 ```bash
 git clone git@github.com:abundant-ai/cc-logger.git
 cd cc-logger
-./scripts/install.sh
+sh ./scripts/install.sh
 ```
 
 Authenticate:
@@ -24,3 +24,9 @@ claude "your task"
 ```
 
 Logs are uploaded automatically after each run.
+
+## Uninstall
+
+```bash
+sh ./scripts/uninstall.sh
+```
