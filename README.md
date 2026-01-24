@@ -5,8 +5,9 @@
 ## Install
 
 ```bash
-curl -fsSL -H "Authorization: Bearer $GITHUB_TOKEN" \
-  https://raw.githubusercontent.com/abundant-ai/cc-logger/main/scripts/install.sh | sh
+git clone git@github.com:abundant-ai/cc-logger.git
+cd cc-logger
+./scripts/install.sh
 ```
 
 Authenticate:
