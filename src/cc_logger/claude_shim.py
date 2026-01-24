@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 from datetime import datetime, timezone
 from pathlib import Path
 import shutil
@@ -187,37 +188,79 @@ def main() -> int:
 
     before = _index_local_main_session_stats(cfg.claude_projects_dir)
 
-    proc = subprocess.run([real, *argv], check=False)
-
+    # If the user hits Ctrl+C during a Claude session, Python also receives SIGINT.
+    # We still want to run our post-run upload logic, so we:
+    # - run Claude as a child process
+    # - on Ctrl+C, forward SIGINT to the child and wait for it to exit
+    # - continue into the upload step regardless
+    p = subprocess.Popen([real, *argv])
     try:
-        after = _index_local_main_session_stats(cfg.claude_projects_dir)
-        # Only write git/env context for NEW sessions created during this run
-        # (never for modified/resumed sessions).
-        created: list[tuple[float, int, Path]] = []
-        for sid, rec in after.items():
-            if sid in before:
-                continue
-            if not isinstance(rec, dict):
-                continue
-            p = rec.get("path")
-            mtime = rec.get("mtime")
-            size = rec.get("size")
-            if not isinstance(p, Path) or not isinstance(mtime, float) or not isinstance(size, int):
-                continue
-            created.append((mtime, size, p))
-        created.sort(key=lambda t: (t[0], t[1]), reverse=True)
-        if created:
-            _write_context_once(raw_session_jsonl=created[0][2], run_cwd=run_cwd)
-    except Exception as e:
-        print(f"WARNING: context capture failed: {e}", file=sys.stderr)
+        rc = int(p.wait())
+    except KeyboardInterrupt:
+        # Forward Ctrl+C to Claude, then wait.
+        try:
+            p.send_signal(signal.SIGINT)
+        except Exception:
+            pass
+        try:
+            rc = int(p.wait(timeout=10))
+        except Exception:
+            try:
+                p.kill()
+            except Exception:
+                pass
+            rc = 130
+    except Exception:
+        # Ensure we don't leave a child process around.
+        try:
+            p.kill()
+        except Exception:
+            pass
+        raise
 
+    # After Claude exits, we want to run our post-run steps even if the user
+    # hits Ctrl+C again (common habit when exiting a TUI). Temporarily ignore
+    # SIGINT while we capture context + upload.
+    old_sigint = None
     try:
-        wants_two = any(a in {"-c", "--continue", "-r", "--resume"} for a in argv)
-        upload_projects_dir(projects_dir=cfg.claude_projects_dir, max_files=(2 if wants_two else 1))
-    except Exception as e:
-        print(f"WARNING: upload failed: {e}", file=sys.stderr)
+        old_sigint = signal.getsignal(signal.SIGINT)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
 
-    return int(proc.returncode)
+        try:
+            after = _index_local_main_session_stats(cfg.claude_projects_dir)
+            # Only write git/env context for NEW sessions created during this run
+            # (never for modified/resumed sessions).
+            created: list[tuple[float, int, Path]] = []
+            for sid, rec in after.items():
+                if sid in before:
+                    continue
+                if not isinstance(rec, dict):
+                    continue
+                path_obj = rec.get("path")
+                mtime = rec.get("mtime")
+                size = rec.get("size")
+                if not isinstance(path_obj, Path) or not isinstance(mtime, float) or not isinstance(size, int):
+                    continue
+                created.append((mtime, size, path_obj))
+            created.sort(key=lambda t: (t[0], t[1]), reverse=True)
+            if created:
+                _write_context_once(raw_session_jsonl=created[0][2], run_cwd=run_cwd)
+        except Exception as e:
+            print(f"WARNING: context capture failed: {e}", file=sys.stderr)
+
+        try:
+            wants_two = any(a in {"-c", "--continue", "-r", "--resume"} for a in argv)
+            upload_projects_dir(projects_dir=cfg.claude_projects_dir, max_files=(2 if wants_two else 1))
+        except Exception as e:
+            print(f"WARNING: upload failed: {e}", file=sys.stderr)
+    finally:
+        if old_sigint is not None:
+            try:
+                signal.signal(signal.SIGINT, old_sigint)
+            except Exception:
+                pass
+
+    return rc
 
 
 if __name__ == "__main__":
