@@ -18,6 +18,8 @@ cc-logger auth
 
 ## Instructions
 
+Always run Claude via the **Claude Code CLI** (`claude`) on your `PATH` (including from extensions like VS Code).
+
 Run Claude normally:
 
 ```bash
