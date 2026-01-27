@@ -73,15 +73,37 @@ def _write_context_for_session(*, session_id: str, project_path: Path, working_d
             print(f"WARNING: env capture failed: {e}", file=sys.stderr)
 
 
+def _ensure_daemon_running() -> bool:
+    """
+    Start the daemon if it's not already running.
+    Returns True if daemon is running (either started or was already running).
+    """
+    from cc_logger.daemon import is_daemon_running, start_daemon
+
+    if is_daemon_running():
+        return True
+
+    try:
+        start_daemon()
+        return True
+    except Exception as e:
+        print(f"WARNING: failed to start daemon: {e}", file=sys.stderr)
+        return False
+
+
 def on_session_start() -> int:
     """
     Handler for SessionStart hook.
 
+    - Ensures the file watcher daemon is running
     - Captures initial git/env context for the session
     """
     session_info = _get_session_info_from_env()
     session_id = session_info.get("session_id")
     working_dir = session_info.get("working_dir")
+
+    # Start daemon for real-time uploads
+    _ensure_daemon_running()
 
     # Capture context if we have session info
     if session_id and working_dir:
