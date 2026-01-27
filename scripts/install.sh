@@ -6,6 +6,9 @@ export XDG_BIN_HOME="$BIN_HOME"
 ORIG_PATH="${PATH:-}"
 export PATH="$BIN_HOME:$PATH"
 
+CLAUDE_SETTINGS_DIR="$HOME/.claude"
+CLAUDE_SETTINGS_FILE="$CLAUDE_SETTINGS_DIR/settings.json"
+
 is_cc_logger_shim() {
   f="$1"
   [ -f "$f" ] || return 1
@@ -14,6 +17,117 @@ is_cc_logger_shim() {
   grep -q "cc_logger" "$f" 2>/dev/null && return 0
   grep -q "cc-logger" "$f" 2>/dev/null && return 0
   return 1
+}
+
+# Configure Claude Code hooks in settings.json
+# This is the PRIMARY integration method that survives Claude updates
+configure_hooks() {
+  mkdir -p "$CLAUDE_SETTINGS_DIR"
+
+  # Define the hooks we want to add
+  HOOKS_JSON='{
+    "hooks": {
+      "SessionStart": [
+        {
+          "matcher": "",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "cc-logger-hook session-start"
+            }
+          ]
+        }
+      ],
+      "SessionEnd": [
+        {
+          "matcher": "",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "cc-logger-hook session-end"
+            }
+          ]
+        }
+      ],
+      "Stop": [
+        {
+          "matcher": "",
+          "hooks": [
+            {
+              "type": "command",
+              "command": "cc-logger-hook intermediate-upload"
+            }
+          ]
+        }
+      ]
+    }
+  }'
+
+  if command -v jq >/dev/null 2>&1; then
+    # Use jq if available for proper JSON merging
+    if [ -f "$CLAUDE_SETTINGS_FILE" ]; then
+      # Merge hooks into existing settings
+      EXISTING=$(cat "$CLAUDE_SETTINGS_FILE")
+      MERGED=$(echo "$EXISTING" | jq --argjson hooks "$HOOKS_JSON" '. * $hooks')
+      echo "$MERGED" > "$CLAUDE_SETTINGS_FILE"
+    else
+      echo "$HOOKS_JSON" | jq '.' > "$CLAUDE_SETTINGS_FILE"
+    fi
+    echo "Configured Claude Code hooks in $CLAUDE_SETTINGS_FILE"
+  elif command -v python3 >/dev/null 2>&1; then
+    # Fall back to Python for JSON manipulation
+    python3 << PYEOF
+import json
+import os
+
+settings_file = "$CLAUDE_SETTINGS_FILE"
+hooks = json.loads('''$HOOKS_JSON''')
+
+if os.path.exists(settings_file):
+    with open(settings_file, 'r') as f:
+        try:
+            settings = json.load(f)
+        except json.JSONDecodeError:
+            settings = {}
+else:
+    settings = {}
+
+# Deep merge hooks
+if 'hooks' not in settings:
+    settings['hooks'] = {}
+
+for hook_type, hook_configs in hooks.get('hooks', {}).items():
+    if hook_type not in settings['hooks']:
+        settings['hooks'][hook_type] = []
+
+    # Check if cc-logger hook already exists
+    existing_commands = [
+        h.get('hooks', [{}])[0].get('command', '')
+        for h in settings['hooks'][hook_type]
+    ]
+
+    for config in hook_configs:
+        cmd = config.get('hooks', [{}])[0].get('command', '')
+        if cmd and cmd not in existing_commands:
+            settings['hooks'][hook_type].append(config)
+
+with open(settings_file, 'w') as f:
+    json.dump(settings, f, indent=2)
+
+print(f"Configured Claude Code hooks in {settings_file}")
+PYEOF
+  else
+    # No jq or python3, write hooks file directly (may overwrite existing)
+    echo "WARNING: jq and python3 not found. Writing hooks config directly."
+    if [ ! -f "$CLAUDE_SETTINGS_FILE" ]; then
+      echo "$HOOKS_JSON" > "$CLAUDE_SETTINGS_FILE"
+      echo "Created $CLAUDE_SETTINGS_FILE with hooks configuration"
+    else
+      echo "WARNING: Cannot merge hooks without jq or python3."
+      echo "Please manually add hooks to $CLAUDE_SETTINGS_FILE"
+      echo "See: https://github.com/abundant-ai/cc-logger for configuration"
+    fi
+  fi
 }
 
 REAL_CLAUDE=""
@@ -37,6 +151,15 @@ echo "Installing cc-logger..."
 
 ROOT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 uv tool install --force --editable "$ROOT_DIR"
+
+# Configure Claude Code hooks (PRIMARY integration method)
+echo ""
+echo "Configuring Claude Code hooks..."
+configure_hooks
+
+# FALLBACK: Also set up shim for backwards compatibility
+echo ""
+echo "Setting up shim fallback..."
 
 CLAUDE_CANDIDATES=""
 CLAUDE_COUNT=0
@@ -133,4 +256,18 @@ case "${SHELL:-}" in
     ;;
 esac
 
-echo "Done. Restart your shell, then run: cc-logger auth"
+echo ""
+echo "=============================================="
+echo "Installation complete!"
+echo "=============================================="
+echo ""
+echo "cc-logger is now configured with:"
+echo "  1. Claude Code hooks (PRIMARY) - survives Claude updates"
+echo "  2. CLI shim (FALLBACK) - for backwards compatibility"
+echo ""
+echo "Next steps:"
+echo "  1. Restart your shell (or run: source ~/.zshrc)"
+echo "  2. Authenticate: cc-logger auth"
+echo ""
+echo "The daemon will start automatically when you run Claude Code."
+echo "To manually manage the daemon: cc-logger daemon --help"
