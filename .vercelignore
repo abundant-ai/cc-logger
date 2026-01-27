@@ -1,0 +1,24 @@
+# Keep Vercel CLI uploads small.
+
+# VCS
+.git/
+
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtualenvs
+.venv/
+venv/
+
+# Local secrets / configs
+.env
+.env.*
+
