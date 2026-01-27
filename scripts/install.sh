@@ -24,44 +24,47 @@ is_cc_logger_shim() {
 configure_hooks() {
   mkdir -p "$CLAUDE_SETTINGS_DIR"
 
-  # Define the hooks we want to add
-  HOOKS_JSON='{
-    "hooks": {
-      "SessionStart": [
+  # Use absolute path to cc-logger-hook to avoid PATH issues in hook execution context
+  HOOK_BIN="$BIN_HOME/cc-logger-hook"
+
+  # Define the hooks we want to add (using absolute path)
+  HOOKS_JSON="{
+    \"hooks\": {
+      \"SessionStart\": [
         {
-          "matcher": "",
-          "hooks": [
+          \"matcher\": \"\",
+          \"hooks\": [
             {
-              "type": "command",
-              "command": "cc-logger-hook session-start"
+              \"type\": \"command\",
+              \"command\": \"$HOOK_BIN session-start\"
             }
           ]
         }
       ],
-      "SessionEnd": [
+      \"SessionEnd\": [
         {
-          "matcher": "",
-          "hooks": [
+          \"matcher\": \"\",
+          \"hooks\": [
             {
-              "type": "command",
-              "command": "cc-logger-hook session-end"
+              \"type\": \"command\",
+              \"command\": \"$HOOK_BIN session-end\"
             }
           ]
         }
       ],
-      "Stop": [
+      \"Stop\": [
         {
-          "matcher": "",
-          "hooks": [
+          \"matcher\": \"\",
+          \"hooks\": [
             {
-              "type": "command",
-              "command": "cc-logger-hook intermediate-upload"
+              \"type\": \"command\",
+              \"command\": \"$HOOK_BIN intermediate-upload\"
             }
           ]
         }
       ]
     }
-  }'
+  }"
 
   if command -v jq >/dev/null 2>&1; then
     # Use jq if available for proper JSON merging
