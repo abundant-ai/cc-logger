@@ -18,8 +18,6 @@ cc-logger auth
 
 ## Instructions
 
-Always run Claude via the **Claude Code CLI** (`claude`) on your `PATH` (including from extensions like VS Code).
-
 Run Claude normally:
 
 ```bash
@@ -27,6 +25,17 @@ claude "your task"
 ```
 
 Logs are uploaded automatically after each run.
+
+## VSCode Support
+
+cc-logger supports sessions from both:
+
+- **Claude Code CLI** (`claude` command)
+- **Claude Code VSCode Extension**
+
+Both write to the same directory (`~/.claude/projects/`), which cc-logger monitors.
+
+**Note:** The shim-based approach only intercepts CLI invocations. For full VSCode support, use the hooks-based integration which monitors the projects directory regardless of how Claude was invoked.
 
 ## Uninstall
 
