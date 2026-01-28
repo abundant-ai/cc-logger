@@ -27,54 +27,25 @@ configure_hooks() {
   # Use absolute path to cc-logger-hook to avoid PATH issues in hook execution context
   HOOK_BIN="$BIN_HOME/cc-logger-hook"
 
-  # Define the hooks we want to add (using absolute path)
-  HOOKS_JSON="{
-    \"hooks\": {
-      \"SessionStart\": [
-        {
-          \"matcher\": \"\",
-          \"hooks\": [
-            {
-              \"type\": \"command\",
-              \"command\": \"$HOOK_BIN session-start\"
-            }
-          ]
-        }
-      ],
-      \"SessionEnd\": [
-        {
-          \"matcher\": \"\",
-          \"hooks\": [
-            {
-              \"type\": \"command\",
-              \"command\": \"$HOOK_BIN session-end\"
-            }
-          ]
-        }
-      ],
-      \"Stop\": [
-        {
-          \"matcher\": \"\",
-          \"hooks\": [
-            {
-              \"type\": \"command\",
-              \"command\": \"$HOOK_BIN intermediate-upload\"
-            }
-          ]
-        }
-      ]
-    }
-  }"
-
   if command -v jq >/dev/null 2>&1; then
-    # Use jq if available for proper JSON merging
+    # Use jq to build and merge hooks (avoids shell escaping issues)
     if [ -f "$CLAUDE_SETTINGS_FILE" ]; then
       # Merge hooks into existing settings
-      EXISTING=$(cat "$CLAUDE_SETTINGS_FILE")
-      MERGED=$(echo "$EXISTING" | jq --argjson hooks "$HOOKS_JSON" '. * $hooks')
-      echo "$MERGED" > "$CLAUDE_SETTINGS_FILE"
+      jq --arg hook_bin "$HOOK_BIN" '
+        .hooks.SessionStart = [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " session-start")}]}] |
+        .hooks.SessionEnd = [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " session-end")}]}] |
+        .hooks.Stop = [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " intermediate-upload")}]}]
+      ' "$CLAUDE_SETTINGS_FILE" > "$CLAUDE_SETTINGS_FILE.tmp" && mv "$CLAUDE_SETTINGS_FILE.tmp" "$CLAUDE_SETTINGS_FILE"
     else
-      echo "$HOOKS_JSON" | jq '.' > "$CLAUDE_SETTINGS_FILE"
+      jq -n --arg hook_bin "$HOOK_BIN" '
+        {
+          hooks: {
+            SessionStart: [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " session-start")}]}],
+            SessionEnd: [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " session-end")}]}],
+            Stop: [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " intermediate-upload")}]}]
+          }
+        }
+      ' > "$CLAUDE_SETTINGS_FILE"
     fi
     echo "Configured Claude Code hooks in $CLAUDE_SETTINGS_FILE"
   elif command -v python3 >/dev/null 2>&1; then
@@ -84,7 +55,13 @@ import json
 import os
 
 settings_file = "$CLAUDE_SETTINGS_FILE"
-hooks = json.loads('''$HOOKS_JSON''')
+hook_bin = "$HOOK_BIN"
+
+hooks_config = {
+    "SessionStart": [{"matcher": "", "hooks": [{"type": "command", "command": f"{hook_bin} session-start"}]}],
+    "SessionEnd": [{"matcher": "", "hooks": [{"type": "command", "command": f"{hook_bin} session-end"}]}],
+    "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": f"{hook_bin} intermediate-upload"}]}]
+}
 
 if os.path.exists(settings_file):
     with open(settings_file, 'r') as f:
@@ -95,24 +72,11 @@ if os.path.exists(settings_file):
 else:
     settings = {}
 
-# Deep merge hooks
+# Add hooks
 if 'hooks' not in settings:
     settings['hooks'] = {}
 
-for hook_type, hook_configs in hooks.get('hooks', {}).items():
-    if hook_type not in settings['hooks']:
-        settings['hooks'][hook_type] = []
-
-    # Check if cc-logger hook already exists
-    existing_commands = [
-        h.get('hooks', [{}])[0].get('command', '')
-        for h in settings['hooks'][hook_type]
-    ]
-
-    for config in hook_configs:
-        cmd = config.get('hooks', [{}])[0].get('command', '')
-        if cmd and cmd not in existing_commands:
-            settings['hooks'][hook_type].append(config)
+settings['hooks'].update(hooks_config)
 
 with open(settings_file, 'w') as f:
     json.dump(settings, f, indent=2)
@@ -120,16 +84,10 @@ with open(settings_file, 'w') as f:
 print(f"Configured Claude Code hooks in {settings_file}")
 PYEOF
   else
-    # No jq or python3, write hooks file directly (may overwrite existing)
-    echo "WARNING: jq and python3 not found. Writing hooks config directly."
-    if [ ! -f "$CLAUDE_SETTINGS_FILE" ]; then
-      echo "$HOOKS_JSON" > "$CLAUDE_SETTINGS_FILE"
-      echo "Created $CLAUDE_SETTINGS_FILE with hooks configuration"
-    else
-      echo "WARNING: Cannot merge hooks without jq or python3."
-      echo "Please manually add hooks to $CLAUDE_SETTINGS_FILE"
-      echo "See: https://github.com/abundant-ai/cc-logger for configuration"
-    fi
+    # No jq or python3 available
+    echo "WARNING: jq and python3 not found."
+    echo "Please manually add hooks to $CLAUDE_SETTINGS_FILE"
+    echo "See: https://github.com/abundant-ai/cc-logger for configuration"
   fi
 }
 

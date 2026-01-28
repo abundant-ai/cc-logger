@@ -26,16 +26,17 @@ claude "your task"
 
 Logs are uploaded automatically after each run.
 
-## VSCode Support
+## Supported Environments
 
-cc-logger supports sessions from both:
+cc-logger supports sessions from:
 
 - **Claude Code CLI** (`claude` command)
 - **Claude Code VSCode Extension**
+- **Claude Code Desktop App**
 
-Both write to the same directory (`~/.claude/projects/`), which cc-logger monitors.
+All environments share the same configuration (`~/.claude/settings.json`) and write to the same directory (`~/.claude/projects/`), which cc-logger monitors via hooks.
 
-**Note:** The shim-based approach only intercepts CLI invocations. For full VSCode support, use the hooks-based integration which monitors the projects directory regardless of how Claude was invoked.
+**Note:** The shim-based approach only intercepts CLI invocations. The hooks-based integration (configured during install) works across all environments.
 
 ## Uninstall
 
