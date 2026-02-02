@@ -57,3 +57,58 @@ command -v cc-logger
 ```bash
 export PATH="${XDG_BIN_HOME:-$HOME/.local/bin}:$PATH"
 ```
+
+- If hooks aren’t configured (or the installer printed a warning about not being able to edit `~/.claude/settings.json`), you can configure them manually:
+
+  - First, find the absolute path to the hook binary:
+
+```bash
+command -v cc-logger-hook
+```
+
+<details>
+<summary>Manual <code>~/.claude/settings.json</code> hooks snippet</summary>
+
+Replace the path below with the output of <code>command -v cc-logger-hook</code>.
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/ABSOLUTE/PATH/TO/cc-logger-hook session-start"
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/ABSOLUTE/PATH/TO/cc-logger-hook session-end"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/ABSOLUTE/PATH/TO/cc-logger-hook intermediate-upload"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+</details>
