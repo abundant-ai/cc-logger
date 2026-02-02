@@ -23,7 +23,6 @@ authors = [{name = "Sanjay"}]
 [project.scripts]
 cc-logger = "cc_logger.cli:main"
 cc-logger-hook = "cc_logger.hooks:main"
-claude = "cc_logger.claude_shim:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

@@ -12,17 +12,11 @@ remove_cc_logger_block() {
   # Remove:
   #   # cc-logger
   #   export PATH="...:$PATH"
-  #   unset -f claude ...
-  #   unalias claude ...
-  # and also a following CC_LOGGER_REAL_CLAUDE export if present.
   awk -f - "$file" >"$tmp" <<'AWK' && mv "$tmp" "$file" || rm -f "$tmp"
 BEGIN { skip = 0 }
 /^[[:space:]]*# cc-logger[[:space:]]*$/ { skip = 1; next }
 skip == 1 {
   if ($0 ~ /^[[:space:]]*export PATH=.*\$PATH.*$/) { next }
-  if ($0 ~ /^[[:space:]]*unset -f claude( |$)/) { next }
-  if ($0 ~ /^[[:space:]]*unalias claude( |$)/) { next }
-  if ($0 ~ /^[[:space:]]*export CC_LOGGER_REAL_CLAUDE=/) { next }
   # stop skipping once we hit a line that isn't part of our block
   skip = 0
 }
@@ -35,26 +29,25 @@ remove_hooks() {
   [ -f "$CLAUDE_SETTINGS_FILE" ] || return 0
 
   if command -v jq >/dev/null 2>&1; then
-    # Use jq to remove cc-logger hooks
-    UPDATED=$(jq '
-      if .hooks then
+    # Use jq to remove cc-logger hooks.
+    # Keep any hook config whose hooks[].command does NOT contain "cc-logger".
+    if UPDATED="$(jq '
+      if (type == "object" and (.hooks? | type) == "object") then
         .hooks |= with_entries(
-          .value |= map(
-            select(
-              .hooks | not or
-              (.hooks | map(.command // "" | contains("cc-logger")) | any | not)
-            )
-          )
-        ) |
-        # Remove empty hook arrays
-        with_entries(select(.value | length > 0))
+          .value |= (if type == "array" then
+            map(select((.hooks? | type) != "array" or ((.hooks | map(.command? // "" | contains("cc-logger")) | any) | not)))
+          else . end)
+        )
+        | .hooks |= with_entries(select((.value | type) != "array" or (.value | length) > 0))
+        | if (.hooks | length) == 0 then del(.hooks) else . end
       else .
-      end |
-      # Remove hooks key if empty
-      if .hooks == {} then del(.hooks) else . end
-    ' "$CLAUDE_SETTINGS_FILE")
-    echo "$UPDATED" > "$CLAUDE_SETTINGS_FILE"
-    echo "Removed cc-logger hooks from $CLAUDE_SETTINGS_FILE"
+      end
+    ' "$CLAUDE_SETTINGS_FILE" 2>/dev/null)"; then
+      echo "$UPDATED" > "$CLAUDE_SETTINGS_FILE"
+      echo "Removed cc-logger hooks from $CLAUDE_SETTINGS_FILE"
+    else
+      echo "WARNING: could not parse $CLAUDE_SETTINGS_FILE with jq; leaving it unchanged." >&2
+    fi
   elif command -v python3 >/dev/null 2>&1; then
     python3 << PYEOF
 import json
@@ -132,7 +125,7 @@ if command -v uv >/dev/null 2>&1; then
   uv tool uninstall cc-logger >/dev/null 2>&1 || true
 fi
 
-rm -f "$BIN_HOME/cc-logger" "$BIN_HOME/claude" "$BIN_HOME/cc-logger-hook"
+rm -f "$BIN_HOME/cc-logger" "$BIN_HOME/cc-logger-hook"
 rm -rf "$HOME/.config/cclogger"
 
 # Clean up any startup files we might have modified.
