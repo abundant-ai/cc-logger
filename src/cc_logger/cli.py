@@ -11,22 +11,17 @@ def main() -> int:
         print(
             "usage:\n"
             "  cc-logger auth\n\n"
-            "This tool uploads your local Claude Code logs automatically.\n\n"
-            "setup:\n"
-            "  1) Authenticate once:\n"
-            "     - Run: cc-logger auth\n"
-            "  2) Ensure your shell startup files configure PATH:\n"
-            "     - Add ~/.local/bin to PATH in ~/.zshrc (macOS) or ~/.bashrc / ~/.bash_profile\n"
-            "     - Then: which -a claude\n"
-            "     - You should see TWO entries: the shim first, then the real Claude binary.\n"
+            "This tool uploads your local Claude Code logs automatically.\n"
+            "Installation configures Claude Code hooks so uploads happen automatically.\n"
         )
         return 0
 
     cmd, rest = argv[0], argv[1:]
+
     if cmd == "auth":
         return int(auth_main(rest))
 
-    print("ERROR: unknown command.\nRun: cc-logger auth\n", file=sys.stderr)
+    print("ERROR: unknown command.\nRun: cc-logger --help\n", file=sys.stderr)
     return 2
 
 
