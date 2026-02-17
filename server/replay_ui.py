@@ -403,15 +403,30 @@ def render_replay_html() -> str:
         $("btnCollapse").addEventListener("click", () => document.querySelectorAll("details").forEach(d => d.open = false));
       };
 
-      fetch("/admin/api/replay/payload" + location.search).then(r => r.json()).then(j => {
-        payload = j;
-        $("pillBucket").textContent = `bucket: ${payload.bucket}`;
-        $("pillSession").textContent = `session: ${payload.session_id}`;
+      $("timeline").innerHTML = '<div class="event"><div class="event-header"><span class="etype">loading</span><span class="summary">Fetching session data\u2026</span></div></div>';
+
+      fetch("/admin/api/replay/payload" + location.search, { credentials: "same-origin" }).then(async (r) => {
+        const txt = await r.text();
+        let j = null;
+        try { j = txt ? JSON.parse(txt) : {}; } catch(e){ j = { raw: txt }; }
+        if (!r.ok) {
+          const msg = (j && j.detail) ? JSON.stringify(j.detail) : (j ? JSON.stringify(j) : "HTTP " + r.status);
+          $("pillBucket").textContent = "";
+          $("pillSession").textContent = "";
+          $("timeline").innerHTML = '<div class="event"><div class="event-header"><span class="etype">error</span><span class="summary">Failed to load replay payload</span><span class="ts">HTTP ' + r.status + '</span></div><div class="text">' + escapeHtml(msg) + '</div></div>';
+          return;
+        }
+        payload = j || {};
+        $("pillBucket").textContent = "bucket: " + (payload.bucket ?? "");
+        $("pillSession").textContent = "session: " + (payload.session_id ?? "");
         setViewFromQuery();
         const norm = normalize();
         buildSidebar(norm);
         hookUi();
         render(norm);
+      }).catch((e) => {
+        const msg = e && e.message ? e.message : String(e);
+        $("timeline").innerHTML = '<div class="event"><div class="event-header"><span class="etype">error</span><span class="summary">Replay UI error</span></div><div class="text">' + escapeHtml(msg) + '</div></div>';
       });
     </script>
   </body>
