@@ -8,22 +8,55 @@ import boto3
 from cc_logger.auth.main import _api_base_url, _http_json, _load_config, _load_refresh_token
 
 
-def _most_recent_main_session_jsonl_files(*, root: Path, max_files: int) -> list[Path]:
+def upload_transcript_path(*, transcript_path: Path, projects_dir: Path) -> None:
+    """
+    Upload the *specific* Claude transcript file, plus any per-session artifacts:
+    - everything under <project>/<session_id>/ (some tool results land here, incl. subagents)
+    """
+    sts = _sts_payload()
+    bucket = sts.get("bucket")
+    prefix = sts.get("prefix")
+    if not isinstance(bucket, str) or not bucket.strip():
+        raise RuntimeError("bad sts response: bucket")
+    if not isinstance(prefix, str):
+        prefix = ""
+    prefix = prefix.lstrip("/")
+    if prefix and not prefix.endswith("/"):
+        prefix += "/"
 
-    recs: list[tuple[float, Path]] = []
+    root = projects_dir.expanduser().resolve()
     if not root.exists() or not root.is_dir():
-        return []
-    for proj in sorted([p for p in root.iterdir() if p.is_dir()]):
-        for p in proj.glob("*.jsonl"):
+        raise RuntimeError(f"projects_dir not found: {root}")
+
+    tp = transcript_path.expanduser().resolve()
+    if not tp.exists() or not tp.is_file():
+        raise RuntimeError(f"transcript_path not found: {tp}")
+
+    try:
+        rel = tp.relative_to(root).as_posix()
+    except Exception as e:
+        raise RuntimeError(f"transcript_path is not under projects_dir: transcript={tp} projects_dir={root}") from e
+
+    s3 = _s3_client_from_sts(sts)
+    base_key = f"{prefix}claude-projects/"
+
+    s3.upload_file(str(tp), bucket, f"{base_key}{rel}")
+
+    project_dir = tp.parent
+    session_id = tp.stem
+
+    # Upload any other session-scoped artifacts (best-effort).
+    # Claude sometimes stores large tool outputs or attachments under <session_id>/.
+    session_dir = project_dir / session_id
+    if session_dir.exists() and session_dir.is_dir():
+        for p in sorted(session_dir.rglob("*")):
             if not p.is_file():
                 continue
             try:
-                st = p.stat()
+                relx = p.relative_to(root).as_posix()
             except Exception:
                 continue
-            recs.append((float(st.st_mtime), p))
-    recs.sort(key=lambda t: t[0], reverse=True)
-    return [p for _mtime, p in recs[:max_files]]
+            s3.upload_file(str(p), bucket, f"{base_key}{relx}")
 
 
 def _s3_client_from_sts(sts_payload: dict[str, Any]) -> Any:
@@ -46,46 +79,3 @@ def _sts_payload() -> dict[str, Any]:
         raise RuntimeError("bad refresh response: access_token")
     sts = _http_json("POST", f"{base}/sts/issue", payload={}, headers={"Authorization": f"Bearer {access_token.strip()}"})
     return sts
-
-
-def upload_projects_dir(*, projects_dir: Path, max_files: int) -> None:
-    sts = _sts_payload()
-    bucket = sts.get("bucket")
-    prefix = sts.get("prefix")
-    if not isinstance(bucket, str) or not bucket.strip():
-        raise RuntimeError("bad sts response: bucket")
-    if not isinstance(prefix, str):
-        prefix = ""
-    prefix = prefix.lstrip("/")
-    if prefix and not prefix.endswith("/"):
-        prefix += "/"
-
-    root = projects_dir.expanduser().resolve()
-    if not root.exists() or not root.is_dir():
-        raise RuntimeError(f"projects_dir not found: {root}")
-
-    s3 = _s3_client_from_sts(sts)
-    base_key = f"{prefix}claude-projects/"
-
-    for f in _most_recent_main_session_jsonl_files(root=root, max_files=max_files):
-        rel = f.relative_to(root).as_posix()
-        s3.upload_file(str(f), bucket, f"{base_key}{rel}")
-
-        project_dir = f.parent
-        session_id = f.stem
-        sub_dir = project_dir / session_id / "subagents"
-        if sub_dir.exists() and sub_dir.is_dir():
-            for p in sorted(sub_dir.glob("*.jsonl")):
-                if not p.is_file():
-                    continue
-                rel2 = p.relative_to(root).as_posix()
-                s3.upload_file(str(p), bucket, f"{base_key}{rel2}")
-
-        ctx_dir = project_dir / session_id / "cc-logger-context"
-        if ctx_dir.exists() and ctx_dir.is_dir():
-            for name in ("git_state.json", "environment.json"):
-                p = ctx_dir / name
-                if not p.is_file():
-                    continue
-                rel3 = p.relative_to(root).as_posix()
-                s3.upload_file(str(p), bucket, f"{base_key}{rel3}")
