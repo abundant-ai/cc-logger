@@ -26,6 +26,15 @@ claude "your task"
 
 Logs are uploaded automatically after each run.
 
+## Simplest mode (recommended): upload on session end only
+
+For the **simplest setup**, configure hooks so cc-logger uploads the **current session transcript**
+to S3 when the session terminates (Claude Code `SessionEnd` hook).
+
+- **How it works**: Claude Code provides `transcript_path` to hooks on stdin; `cc-logger-hook stream-flush`
+  uploads that exact `.jsonl` and the `<session_id>/` folder contents.
+- **No fallback**: if `transcript_path` is missing, `stream-flush` skips upload (to avoid uploading the wrong session).
+
 ## Supported Environments
 
 cc-logger supports sessions from:
@@ -91,18 +100,7 @@ Replace the path below with the output of <code>command -v cc-logger-hook</code>
         "hooks": [
           {
             "type": "command",
-            "command": "/ABSOLUTE/PATH/TO/cc-logger-hook session-end"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "matcher": "",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "/ABSOLUTE/PATH/TO/cc-logger-hook intermediate-upload"
+            "command": "/ABSOLUTE/PATH/TO/cc-logger-hook stream-flush"
           }
         ]
       }

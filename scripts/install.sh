@@ -22,16 +22,16 @@ configure_hooks() {
       # Merge hooks into existing settings
       jq --arg hook_bin "$HOOK_BIN" '
         .hooks.SessionStart = [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " session-start")}]}] |
-        .hooks.SessionEnd = [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " session-end")}]}] |
-        .hooks.Stop = [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " intermediate-upload")}]}]
+        .hooks.SessionEnd = [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " stream-flush")}]}] |
+        del(.hooks.UserPromptSubmit) |
+        del(.hooks.Stop)
       ' "$CLAUDE_SETTINGS_FILE" > "$CLAUDE_SETTINGS_FILE.tmp" && mv "$CLAUDE_SETTINGS_FILE.tmp" "$CLAUDE_SETTINGS_FILE"
     else
       jq -n --arg hook_bin "$HOOK_BIN" '
         {
           hooks: {
             SessionStart: [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " session-start")}]}],
-            SessionEnd: [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " session-end")}]}],
-            Stop: [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " intermediate-upload")}]}]
+            SessionEnd: [{"matcher": "", "hooks": [{"type": "command", "command": ($hook_bin + " stream-flush")}]}]
           }
         }
       ' > "$CLAUDE_SETTINGS_FILE"
@@ -48,8 +48,7 @@ hook_bin = "$HOOK_BIN"
 
 hooks_config = {
     "SessionStart": [{"matcher": "", "hooks": [{"type": "command", "command": f"{hook_bin} session-start"}]}],
-    "SessionEnd": [{"matcher": "", "hooks": [{"type": "command", "command": f"{hook_bin} session-end"}]}],
-    "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": f"{hook_bin} intermediate-upload"}]}]
+    "SessionEnd": [{"matcher": "", "hooks": [{"type": "command", "command": f"{hook_bin} stream-flush"}]}],
 }
 
 if os.path.exists(settings_file):
@@ -66,6 +65,8 @@ if 'hooks' not in settings:
     settings['hooks'] = {}
 
 settings['hooks'].update(hooks_config)
+settings['hooks'].pop('UserPromptSubmit', None)
+settings['hooks'].pop('Stop', None)
 
 with open(settings_file, 'w') as f:
     json.dump(settings, f, indent=2)

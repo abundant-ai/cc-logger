@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+
 
 def render_replay_html() -> str:
     """
@@ -9,6 +11,9 @@ def render_replay_html() -> str:
     - fetches payload from `/admin/api/replay/payload` (same-origin, Basic-auth protected)
     - preserves query params (user_id/project/session_id) while switching views via `view=...`
     """
+    vercel_env = (os.environ.get("VERCEL_ENV") or "").strip().lower()
+    env_label = "PREVIEW" if vercel_env == "preview" else ("PROD" if vercel_env == "production" else "")
+    env_html = f'<span class="envpill">{env_label}</span>' if env_label else ""
     return """<!doctype html>
 <html>
   <head>
@@ -40,6 +45,21 @@ def render_replay_html() -> str:
         overflow: auto;
       }
       .brand { display: flex; flex-direction: column; gap: 2px; margin-bottom: 12px; }
+      .envpill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0.12em;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid var(--border);
+        background: rgba(255,255,255,0.04);
+        color: var(--muted);
+        margin-top: 6px;
+        width: fit-content;
+      }
       .brand h1 {
         font-size: 16px;
         margin: 0;
@@ -169,6 +189,7 @@ def render_replay_html() -> str:
         <div class="brand">
           <h1>cc-logger replay</h1>
           <div class="meta">admin</div>
+          """ + env_html + """
         </div>
 
         <div class="nav-title">Views</div>
@@ -213,28 +234,37 @@ def render_replay_html() -> str:
       };
 
       const summarize = (e) => {
+        // Raw Claude Code events (no server-side decipher/transform).
         const type = e.type ?? "unknown";
-        if (type === "user_prompt") return "User prompt";
-        if (type === "user_interrupt") return "User interrupt";
-        if (type === "assistant_text") return "Assistant message";
-        if (type === "assistant_thinking") return "Assistant thinking";
-        if (type === "system_message") return "System message";
-        if (type === "tool_call") return (e.tool_name ?? "tool_call");
-        if (type === "tool_result") return (e.tool_name ?? "tool_result");
-        if (type === "summary") return "Summary";
-        if (type === "file_history_snapshot") return "File snapshot";
-        if (type === "local_command") return "Local command event";
-        if (type === "meta_user") return "Meta user event";
+        if (type === "user") return "User event";
+        if (type === "assistant") return "Assistant event";
+        if (type === "system") return "System event";
         return type;
+      };
+
+      const extractText = (e) => {
+        // Best-effort: show readable text for user/assistant messages.
+        const msg = e.message;
+        if (!msg || typeof msg !== "object") return "";
+        const content = msg.content;
+        if (typeof content === "string") return content;
+        if (!Array.isArray(content)) return "";
+        const parts = [];
+        for (const b of content) {
+          if (!b || typeof b !== "object") continue;
+          if (b.type === "text" && typeof b.text === "string") parts.push(b.text);
+          if (b.type === "thinking" && typeof b.thinking === "string") parts.push(b.thinking);
+        }
+        return parts.filter(Boolean).join("\n");
       };
 
       const eventCard = (e) => {
         const t = e.type ?? "unknown";
-        const ts = e.ts ?? "";
+        const ts = e.ts ?? e.timestamp ?? "";
         const src = e._source ?? "main";
 
-        const model = e.model ? `<span class="source">model:${escapeHtml(e.model)}</span>` : "";
-        const stop = e.stop_reason ? `<span class="source">stop:${escapeHtml(e.stop_reason)}</span>` : "";
+        const model = (e.message && e.message.model) ? `<span class="source">model:${escapeHtml(e.message.model)}</span>` : "";
+        const stop = (e.message && e.message.stop_reason) ? `<span class="source">stop:${escapeHtml(e.message.stop_reason)}</span>` : "";
 
         const head = `
           <div class="event-header">
@@ -246,7 +276,7 @@ def render_replay_html() -> str:
             <span class="ts">${escapeHtml(ts)}</span>
           </div>`;
 
-        const text = e.text ?? e.content ?? "";
+        const text = extractText(e) || "";
         const body = text ? `<div class="text">${escapeHtml(text)}</div>` : "";
 
         const rawJson = JSON.stringify(e, null, 2);
@@ -266,10 +296,10 @@ def render_replay_html() -> str:
       let state = { view: "all" }; // all | main | agent:<id>
 
       const normalize = () => {
-        const main = (payload.events || []).map((e, i) => ({...e, _source: "main", _i: i, _t: parseTs(e.ts)}));
+        const main = (payload.events || []).map((e, i) => ({...e, _source: "main", _i: i, _t: parseTs(e.ts ?? e.timestamp)}));
         const agents = payload.subagents || {};
         const sub = Object.entries(agents).flatMap(([agentId, events]) => {
-          return (events || []).map((e, i) => ({...e, _source: `agent:${agentId}`, _i: i, _t: parseTs(e.ts)}));
+          return (events || []).map((e, i) => ({...e, _source: `agent:${agentId}`, _i: i, _t: parseTs(e.ts ?? e.timestamp)}));
         });
         const all = main.concat(sub);
         all.sort((a,b) => {
@@ -373,15 +403,30 @@ def render_replay_html() -> str:
         $("btnCollapse").addEventListener("click", () => document.querySelectorAll("details").forEach(d => d.open = false));
       };
 
-      fetch("/admin/api/replay/payload" + location.search).then(r => r.json()).then(j => {
-        payload = j;
-        $("pillBucket").textContent = `bucket: ${payload.bucket}`;
-        $("pillSession").textContent = `session: ${payload.session_id}`;
+      $("timeline").innerHTML = '<div class="event"><div class="event-header"><span class="etype">loading</span><span class="summary">Fetching session data\u2026</span></div></div>';
+
+      fetch("/admin/api/replay/payload" + location.search, { credentials: "same-origin" }).then(async (r) => {
+        const txt = await r.text();
+        let j = null;
+        try { j = txt ? JSON.parse(txt) : {}; } catch(e){ j = { raw: txt }; }
+        if (!r.ok) {
+          const msg = (j && j.detail) ? JSON.stringify(j.detail) : (j ? JSON.stringify(j) : "HTTP " + r.status);
+          $("pillBucket").textContent = "";
+          $("pillSession").textContent = "";
+          $("timeline").innerHTML = '<div class="event"><div class="event-header"><span class="etype">error</span><span class="summary">Failed to load replay payload</span><span class="ts">HTTP ' + r.status + '</span></div><div class="text">' + escapeHtml(msg) + '</div></div>';
+          return;
+        }
+        payload = j || {};
+        $("pillBucket").textContent = "bucket: " + (payload.bucket ?? "");
+        $("pillSession").textContent = "session: " + (payload.session_id ?? "");
         setViewFromQuery();
         const norm = normalize();
         buildSidebar(norm);
         hookUi();
         render(norm);
+      }).catch((e) => {
+        const msg = e && e.message ? e.message : String(e);
+        $("timeline").innerHTML = '<div class="event"><div class="event-header"><span class="etype">error</span><span class="summary">Replay UI error</span></div><div class="text">' + escapeHtml(msg) + '</div></div>';
       });
     </script>
   </body>

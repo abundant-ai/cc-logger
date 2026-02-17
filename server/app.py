@@ -18,12 +18,6 @@ from fastapi.responses import HTMLResponse
 
 from server.store import load_store
 from server.replay_ui import render_replay_html
-from server.processor import process_s3_transforms
-
-try:
-    import redis  # type: ignore
-except Exception:  # pragma: no cover
-    redis = None
 
 def _env(name: str, default: Optional[str] = None) -> Optional[str]:
     v = os.environ.get(name)
@@ -241,49 +235,6 @@ def root() -> dict[str, str]:
 @app.get("/health")
 def health() -> dict[str, str]:
     return {"status": "ok"}
-
-def _cron_secret() -> Optional[str]:
-    return _env("CRON_SECRET")
-
-
-def _require_cron(request: Request) -> None:
-    """
-    Protect cron endpoint.
-    - Allow Vercel Cron requests.
-    - Otherwise, require CRON_SECRET via header `x-cc-cron-secret` or query param `cron_secret` (if set).
-    """
-    if request.headers.get("x-vercel-cron"):
-        return
-    ua = request.headers.get("user-agent") or ""
-    if isinstance(ua, str) and ua.lower().startswith("vercel-cron/"):
-        return
-
-    sec = _cron_secret()
-    if not sec:
-        # If not configured, allow.
-        return
-    q = request.query_params.get("cron_secret") if request.query_params else None
-    h = request.headers.get("x-cc-cron-secret")
-    if (isinstance(q, str) and q.strip() == sec) or (isinstance(h, str) and h.strip() == sec):
-        return
-    raise HTTPException(status_code=401, detail="missing cron secret")
-
-def _cron_lock_key() -> str:
-    return "cc:cron:process"
-
-
-def _cron_try_acquire_lock(*, ttl_seconds: int = 55) -> bool:
-    """
-    Ensure the cron processor runs at most once per minute (Redis/KV lock).
-    """
-    ru = os.environ.get("REDIS_URL") or os.environ.get("KV_REDIS_URL")
-    if not (isinstance(ru, str) and ru.strip()):
-        return True
-    if redis is None:
-        return True
-    r = redis.Redis.from_url(ru.strip(), decode_responses=True)
-    return bool(r.set(_cron_lock_key(), str(_now()), nx=True, ex=max(1, int(ttl_seconds))))
-
 
 def _hash_refresh_token(refresh_token: str) -> str:
     # Minimal: HMAC-ish using JWT secret as key material.
@@ -555,8 +506,7 @@ def admin_dashboard(authorization: Optional[str] = Header(default=None)) -> HTML
                     for(const s of sessions){
                       const li = document.createElement("li");
                       const href = "/admin/replay?user_id=" + encodeURIComponent(u) + "&project=" + encodeURIComponent(p) + "&session_id=" + encodeURIComponent(s.session_id);
-                      const label = `${esc(s.session_id)}${s.has_transformed ? "" : " (raw only)"}`;
-                      li.innerHTML = `<a href="${href}"><code>${label}</code></a>`;
+                      li.innerHTML = `<a href="${href}"><code>${esc(s.session_id)}</code></a>`;
                       sul.appendChild(li);
                     }
                     pbox.innerHTML = "";
@@ -653,15 +603,7 @@ def admin_list_sessions(
         if "/" not in rel and rel.endswith(".jsonl"):
             sid = rel.rsplit(".", 1)[0]
             if sid:
-                sessions.setdefault(sid, {"session_id": sid, "has_transformed": False})
-            continue
-
-        # transformed: <session-id>/transformed-logs/session.jsonl
-        if rel.endswith("/transformed-logs/session.jsonl"):
-            sid = rel.split("/", 1)[0]
-            if sid:
-                rec = sessions.setdefault(sid, {"session_id": sid, "has_transformed": False})
-                rec["has_transformed"] = True
+                sessions.setdefault(sid, {"session_id": sid})
             continue
 
     out = sorted(sessions.values(), key=lambda r: r.get("session_id") or "")
@@ -691,25 +633,25 @@ def admin_replay_payload(
     bucket = _admin_s3_bucket()
     s3 = _admin_s3_client()
 
-    main_key = f"{user_id}/claude-projects/{project}/{session_id}/transformed-logs/session.jsonl"
+    main_key = f"{user_id}/claude-projects/{project}/{session_id}.jsonl"
     try:
         main_events = _parse_jsonl(_s3_read_text(s3=s3, bucket=bucket, key=main_key))
     except Exception:
-        raise HTTPException(status_code=404, detail="transformed session not found")
+        raise HTTPException(status_code=404, detail="raw session not found")
 
-    sub_prefix = f"{user_id}/claude-projects/{project}/{session_id}/transformed-logs/subagents/"
+    sub_prefix = f"{user_id}/claude-projects/{project}/{session_id}/subagents/"
     sub_objs = _s3_list_keys(s3=s3, bucket=bucket, prefix=sub_prefix, max_keys=5000)
     sub_keys: list[str] = []
     for obj in sub_objs:
         k = obj.get("Key")
-        if isinstance(k, str) and k.endswith("_session.jsonl"):
+        if isinstance(k, str) and k.endswith(".jsonl"):
             sub_keys.append(k)
     sub_keys = sorted(set(sub_keys))
 
     subagents: dict[str, list[dict[str, Any]]] = {}
     for k in sub_keys:
         name = k.rsplit("/", 1)[-1]
-        agent_id = name[: -len("_session.jsonl")] if name.endswith("_session.jsonl") else name
+        agent_id = name.rsplit(".", 1)[0] if "." in name else name
         try:
             subagents[agent_id] = _parse_jsonl(_s3_read_text(s3=s3, bucket=bucket, key=k))
         except Exception:
@@ -728,20 +670,4 @@ def admin_replay_payload(
         "events": main_events,
         "subagents": subagents,
     }
-
-
-@app.get("/cron/process")
-@app.post("/cron/process")
-def cron_process(request: Request, max_sessions: int = 25) -> dict[str, Any]:
-    """
-    Vercel Cron endpoint: process new/updated raw sessions in S3 and generate transformed logs.
-    """
-    _require_cron(request)
-    if not _cron_try_acquire_lock(ttl_seconds=55):
-        # Another invocation already ran recently; no-op.
-        return {"ok": True, "locked": True, "processed": [], "skipped": 0, "truncated": False}
-    # No user-supplied prefix scanning here; just bounded processing.
-    out = process_s3_transforms(max_sessions=max_sessions)
-    out["locked"] = False
-    return out
 
