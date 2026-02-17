@@ -556,7 +556,8 @@ def admin_dashboard(authorization: Optional[str] = Header(default=None)) -> HTML
                       const li = document.createElement("li");
                       const href = "/admin/replay?user_id=" + encodeURIComponent(u) + "&project=" + encodeURIComponent(p) + "&session_id=" + encodeURIComponent(s.session_id);
                       const label = `${esc(s.session_id)}${s.has_transformed ? "" : " (raw only)"}`;
-                      li.innerHTML = `<a href="${href}"><code>${label}</code></a>`;
+                      const ts = s.last_modified ? ` <span class="muted">${new Date(s.last_modified).toLocaleString()}</span>` : "";
+                      li.innerHTML = `<a href="${href}"><code>${label}</code></a>${ts}`;
                       sul.appendChild(li);
                     }
                     pbox.innerHTML = "";
@@ -653,7 +654,9 @@ def admin_list_sessions(
         if "/" not in rel and rel.endswith(".jsonl"):
             sid = rel.rsplit(".", 1)[0]
             if sid:
-                sessions.setdefault(sid, {"session_id": sid, "has_transformed": False})
+                lm = obj.get("LastModified")
+                ts = lm.isoformat() if hasattr(lm, "isoformat") else str(lm) if lm else None
+                sessions.setdefault(sid, {"session_id": sid, "has_transformed": False, "last_modified": ts})
             continue
 
         # transformed: <session-id>/transformed-logs/session.jsonl
